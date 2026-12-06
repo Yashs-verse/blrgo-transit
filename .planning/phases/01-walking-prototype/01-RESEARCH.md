@@ -457,17 +457,13 @@ export default defineConfig({
 | A3 | Rapido Bike-Taxi (`₹15` base + `₹12/km`) and Uber Go (`₹60` base + `₹22/km`) benchmark constants approximate dynamic app pricing for `Smart Hybrid` & `savingsVsCabInr` comparison badges. | Curated Corridor Spec | Low — labeled transparently as reference estimates (`ROUT-03`, `ROUT-04`), never live ride quotes. |
 | A4 | Canonical `>1 km` `Smart Hybrid` threshold (`ROUT-02`) uses raw Haversine distance (or adjusted `1.35x` walk distance — planner/executor must pick one consistently and cover it in Vitest). | Architecture Patterns | Low — locking one consistent threshold in `haversine.ts` and `router.ts` ensures predictable behavior. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Turbopack `@tailwindcss/turbopack@4.3.3` + `leaflet.css` `url(...)` resolution during `next build`**
-   - What we know: `next.config.ts:7-14` routes `*.css` through `@tailwindcss/turbopack`. `leaflet/dist/leaflet.css` references relative `.png` image URLs (`layers.png`, `marker-icon.png`) for Leaflet's default layer control/icons.
-   - What's unclear: Whether `@tailwindcss/turbopack@4.3.3` resolves or errors on those relative URLs during production `next build`.
-   - Recommendation: Make `npm run build` the explicit verification gate at the end of Wave 2 (Walking Skeleton). If `@tailwindcss/turbopack` rejects relative PNG `url(...)` inside `leaflet.css`, import `leaflet.css` via `public/vendor/leaflet.css` or strip unused default control icon references while keeping `L.divIcon` markers.
+1. **Turbopack `@tailwindcss/turbopack@4.3.3` + `leaflet.css` `url(...)` resolution during `next build`** — **RESOLVED:**
+   - Decision: Import `@import "leaflet/dist/leaflet.css" layer(leaflet);` in `src/app/globals.css` and gate Wave 2 (`01-03-PLAN.md` Task 3) on `npm run build`. Because `TransitMap` uses static `L.divIcon` / `<CircleMarker>` pins (zero default PNG marker icons or layer-control images), if `@tailwindcss/turbopack@4.3.3` errors on Leaflet's unused relative `.png` `url(...)` rules during `next build`, copy `leaflet/dist/leaflet.css` to `public/vendor/leaflet.css` with unused default `.png` URLs removed and load it cleanly under `@layer leaflet` without modifying `node_modules`.
 
-2. **`>1 km` Smart Hybrid Threshold: Raw Haversine vs. `1.35x` Adjusted Distance**
-   - What we know: `DISC-05` applies `1.35x` pedestrian detour to walking distance/time; `ROUT-02` triggers `Smart Hybrid` when a stop is `>1 km` away.
-   - What's unclear: Whether `>1 km` triggers on `rawHaversineKm > 1.0` or `walkKm (raw * 1.35) > 1.0`.
-   - Recommendation: Trigger `Smart Hybrid` on `rawHaversineKm > 1.0` (so a stop 800 m straight-line / ~1.08 km walk remains walkable public-transit-first, while true >1 km arterial gaps trigger the first/last-mile connector), and document this explicitly in `router.ts` + unit tests.
+2. **`>1 km` Smart Hybrid Threshold: Raw Haversine vs. `1.35x` Adjusted Distance** — **RESOLVED:**
+   - Decision: Trigger `Smart Hybrid` (`ROUT-02`) strictly on `rawHaversineKm > 1.0` (so `rawHaversineKm === 1.0` remains walkable public-transit-first), while applying the `1.35x` urban pedestrian detour multiplier (`Math.ceil((rawKm * 1.35 * 1000) / 75)`) to displayed walking distance and walking time (`DISC-05`). Locked in `router.ts` and verified by Vitest unit tests.
 
 ## Environment Availability
 
