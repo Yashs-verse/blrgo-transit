@@ -79,34 +79,34 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| DATA-01 | Pending | Pending |
-| DATA-02 | Pending | Pending |
-| DATA-03 | Pending | Pending |
-| DISC-01 | Pending | Pending |
-| DISC-02 | Pending | Pending |
-| DISC-03 | Pending | Pending |
-| DISC-04 | Pending | Pending |
-| DISC-05 | Pending | Pending |
-| ROUT-01 | Pending | Pending |
-| ROUT-02 | Pending | Pending |
-| ROUT-03 | Pending | Pending |
-| ROUT-04 | Pending | Pending |
-| GUIDE-01 | Pending | Pending |
-| GUIDE-02 | Pending | Pending |
-| GUIDE-03 | Pending | Pending |
-| UIUX-01 | Pending | Pending |
-| UIUX-02 | Pending | Pending |
-| SUPA-01 | Pending | Pending |
-| SUPA-02 | Pending | Pending |
-| SUPA-03 | Pending | Pending |
-| DEPL-01 | Pending | Pending |
-| DEPL-02 | Pending | Pending |
+| DATA-01 | Phase 1 | Pending |
+| DATA-02 | Phase 1 | Pending |
+| DATA-03 | Phase 1 | Pending |
+| DISC-01 | Phase 1 | Pending |
+| DISC-02 | Phase 1 | Pending |
+| DISC-03 | Phase 1 | Pending |
+| DISC-04 | Phase 1 | Pending |
+| DISC-05 | Phase 1 | Pending |
+| ROUT-01 | Phase 1 | Pending |
+| ROUT-02 | Phase 1 | Pending |
+| ROUT-03 | Phase 1 | Pending |
+| ROUT-04 | Phase 1 | Pending |
+| GUIDE-01 | Phase 1 | Pending |
+| GUIDE-02 | Phase 1 | Pending |
+| GUIDE-03 | Phase 1 | Pending |
+| UIUX-01 | Phase 1 | Pending |
+| UIUX-02 | Phase 1 | Pending |
+| SUPA-01 | Phase 2 | Pending |
+| SUPA-02 | Phase 2 | Pending |
+| SUPA-03 | Phase 2 | Pending |
+| DEPL-01 | Phase 3 | Pending |
+| DEPL-02 | Phase 3 | Pending |
 
 **Coverage:**
 - v1 requirements: 22 total
-- Mapped to phases: 0
-- Unmapped: 22
+- Mapped to phases: 22
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-06*
-*Last updated: 2026-12-06 after initial definition*
+*Last updated: 2026-12-06 after roadmap creation*
