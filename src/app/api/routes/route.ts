@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getTransitNetwork } from '@/lib/repositories/transitRepository';
-import type { RouteStop, Stop } from '@/types/transit';
+import { getTransitGraph } from '@/lib/repositories/transitRepository';
+import type { Stop } from '@/types/transit';
 
 export interface HydratedRouteStop {
   stop_sequence: number;
@@ -9,32 +9,38 @@ export interface HydratedRouteStop {
   stop: Stop;
 }
 
-export async function GET(request?: Request) {
-  if (request) {
-    // Access request URL so Next.js 16 Cache Components evaluates routes at request time.
-    void request.url;
-  }
+export async function GET(request: Request) {
+  const searchParams = new URL(request.url).searchParams;
 
-  const network = await getTransitNetwork();
-  const stopsById = new Map<string, Stop>(
-    network.stops.map((stop) => [stop.id, stop]),
+  const stopIdParam = searchParams.get('stopId')?.trim() || '';
+  const queryParam = searchParams.get('q')?.trim().toLowerCase() || '';
+  const limitParam = searchParams.get('limit');
+  const limit = Math.min(
+    200,
+    Math.max(1, Number.parseInt(limitParam ?? '40', 10) || 40),
   );
 
-  const routeStopsByRouteId = new Map<string, RouteStop[]>();
-  for (const rs of network.routeStops) {
-    const existing = routeStopsByRouteId.get(rs.route_id) ?? [];
-    existing.push(rs);
-    routeStopsByRouteId.set(rs.route_id, existing);
+  const graph = await getTransitGraph();
+
+  let targetRoutes = graph.network.routes;
+  if (stopIdParam) {
+    const rids = new Set(graph.stopToRouteIds.get(stopIdParam) ?? []);
+    targetRoutes = targetRoutes.filter((r) => rids.has(r.id));
+  } else if (queryParam) {
+    targetRoutes = targetRoutes.filter(
+      (r) =>
+        r.code.toLowerCase().includes(queryParam) ||
+        r.name.toLowerCase().includes(queryParam),
+    );
   }
 
-  const hydratedRoutes = network.routes.map((route) => {
-    const orderedStops = [...(routeStopsByRouteId.get(route.id) ?? [])].sort(
-      (a, b) => a.stop_sequence - b.stop_sequence,
-    );
+  const slicedRoutes = targetRoutes.slice(0, limit);
 
+  const hydratedRoutes = slicedRoutes.map((route) => {
+    const orderedStops = graph.routeStopsByRouteId.get(route.id) ?? [];
     const stops: HydratedRouteStop[] = [];
     for (const rs of orderedStops) {
-      const stop = stopsById.get(rs.stop_id);
+      const stop = graph.stopsById.get(rs.stop_id);
       if (!stop) continue;
       stops.push({
         stop_sequence: rs.stop_sequence,
@@ -53,8 +59,9 @@ export async function GET(request?: Request) {
   return NextResponse.json(
     {
       routes: hydratedRoutes,
-      hubWalkEdges: network.hubWalkEdges,
-      presets: network.presets,
+      totalRoutes: graph.network.routes.length,
+      hubWalkEdges: graph.network.hubWalkEdges,
+      presets: graph.network.presets,
     },
     { status: 200 },
   );

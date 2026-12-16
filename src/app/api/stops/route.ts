@@ -1,21 +1,120 @@
 import { NextResponse } from 'next/server';
 import { isOutsideCorridor, isValidLatLng } from '@/lib/geo';
-import { getTransitNetworkWithSource } from '@/lib/repositories/transitRepository';
-import { findNearbyStops } from '@/lib/routingEngine';
+import {
+  getTransitGraph,
+  getTransitNetworkWithSource,
+} from '@/lib/repositories/transitRepository';
+import {
+  findNearbyStops,
+  formatMinutes12h,
+  getCurrentBengaluruMinutes,
+  getStopsInBounds,
+  getUpcomingStopDepartures,
+  parseTimeToMinutes,
+  searchStops,
+} from '@/lib/routingEngine';
+import type { Route } from '@/types/transit';
 
-const DEFAULT_NEARBY_LIMIT = 5;
+const DEFAULT_NEARBY_LIMIT = 6;
 const MAX_NEARBY_LIMIT = 50;
 const CORRIDOR_RADIUS_KM = 5.0;
 
-export async function GET(request?: Request) {
-  const searchParams = request
-    ? new URL(request.url).searchParams
-    : new URLSearchParams();
+export async function GET(request: Request) {
+  const searchParams = new URL(request.url).searchParams;
 
+  const stopIdParam = searchParams.get('stopId');
+  const queryParam = searchParams.get('q');
+  const boundsParam = searchParams.get('bounds');
+  const zoomParam = searchParams.get('zoom');
   const latParam = searchParams.get('lat');
   const lngParam = searchParams.get('lng');
   const limitParam = searchParams.get('limit');
+  const departureTimeParam = searchParams.get('departureTime');
+  const departureMinsParam = searchParams.get('departureMins');
 
+  const parsedQueryMins =
+    departureMinsParam !== null && Number.isFinite(Number(departureMinsParam))
+      ? ((Math.round(Number(departureMinsParam)) % 1440) + 1440) % 1440
+      : parseTimeToMinutes(departureTimeParam) ?? getCurrentBengaluruMinutes();
+  const departureTimeLabel = formatMinutes12h(parsedQueryMins);
+
+  // 1. Single stop detail + passing routes + upcoming scheduled departures
+  if (stopIdParam && stopIdParam.trim() !== '') {
+    const graph = await getTransitGraph();
+    const stop = graph.stopsById.get(stopIdParam.trim());
+    if (!stop) {
+      return NextResponse.json(
+        { error: `Unknown stopId: ${stopIdParam}`, code: 'UNKNOWN_STOP' },
+        { status: 404 },
+      );
+    }
+
+    const rids = graph.stopToRouteIds.get(stop.id) ?? [];
+    const routes: Route[] = [];
+    const seenCodes = new Set<string>();
+    for (const rid of rids) {
+      const r = graph.routesById.get(rid);
+      if (!r || seenCodes.has(r.code)) continue;
+      seenCodes.add(r.code);
+      routes.push(r);
+      if (routes.length >= 30) break;
+    }
+
+    const upcomingDepartures = getUpcomingStopDepartures(
+      stop.id,
+      parsedQueryMins,
+      graph,
+      12,
+    );
+
+    return NextResponse.json(
+      { stop, routes, upcomingDepartures, departureTimeLabel },
+      { status: 200 },
+    );
+  }
+
+  // 2. Text search across all Bengaluru stops
+  if (queryParam !== null) {
+    const graph = await getTransitGraph();
+    const limit = Math.min(
+      50,
+      Math.max(1, Number.parseInt(limitParam ?? '16', 10) || 16),
+    );
+    const results = searchStops(queryParam, graph, limit);
+    return NextResponse.json(
+      {
+        results,
+        stops: results.map((r) => r.stop),
+        totalCatalogStops: graph.network.stops.length,
+      },
+      { status: 200 },
+    );
+  }
+
+  // 3. Viewport bounding-box stops for full-bleed map
+  if (boundsParam) {
+    const parts = boundsParam.split(',').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+      return NextResponse.json(
+        {
+          error: 'bounds must be south,west,north,east numeric values.',
+          code: 'INVALID_BOUNDS',
+        },
+        { status: 400 },
+      );
+    }
+    const [south, west, north, east] = parts;
+    const zoom = Number.isFinite(Number(zoomParam)) ? Number(zoomParam) : 12;
+    const limit = Math.min(
+      400,
+      Math.max(20, Number.parseInt(limitParam ?? '220', 10) || 220),
+    );
+    const graph = await getTransitGraph();
+    const stops = getStopsInBounds({ south, west, north, east }, zoom, graph, limit);
+    return NextResponse.json({ stops }, { status: 200 });
+  }
+
+  // 4. Coordinates lookup (nearby stops)
   const hasLat = latParam !== null && latParam.trim() !== '';
   const hasLng = lngParam !== null && lngParam.trim() !== '';
 
@@ -74,12 +173,20 @@ export async function GET(request?: Request) {
     limit = parsedLimit;
   }
 
-  const { network } = await getTransitNetworkWithSource();
-  const nearbyStops = findNearbyStops({ lat, lng }, network, limit);
+  const graph = await getTransitGraph();
+  const nearbyStops = findNearbyStops({ lat, lng }, graph, limit).map((item) => ({
+    ...item,
+    upcomingDepartures: getUpcomingStopDepartures(
+      item.stop.id,
+      parsedQueryMins,
+      graph,
+      6,
+    ),
+  }));
   const corridorCheck = isOutsideCorridor(
     lat,
     lng,
-    network.stops,
+    nearbyStops.length > 0 ? nearbyStops.map((n) => n.stop) : graph.network.stops,
     CORRIDOR_RADIUS_KM,
   );
 
@@ -88,6 +195,7 @@ export async function GET(request?: Request) {
       nearbyStops,
       outsideCorridor: corridorCheck.outside,
       nearestKm: corridorCheck.nearestKm,
+      departureTimeLabel,
     },
     { status: 200 },
   );

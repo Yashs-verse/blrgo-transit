@@ -5,13 +5,20 @@ import { MapPin } from 'lucide-react';
 import type { JourneyOption, LatLngPoint, Stop } from '@/types/transit';
 
 export interface TransitMapProps {
-  stops: Stop[];
   selectedOption: JourneyOption | null;
   originStopId: string | null;
   destinationStopId: string | null;
+  originPoint?: LatLngPoint | null;
+  destinationPoint?: LatLngPoint | null;
+  originLabel?: string | null;
+  destinationLabel?: string | null;
+  inspectedStop: Stop | null;
+  nearbyStopsToShow?: Stop[];
   userLocation: LatLngPoint | null;
   activeLegIndex?: number;
   onSelectStop?: (stopId: string) => void;
+  pickMode?: 'origin' | 'destination' | null;
+  onPickCoordinate?: (point: LatLngPoint) => void;
 }
 
 function MapLoadingFallback() {
@@ -19,20 +26,18 @@ function MapLoadingFallback() {
     <div
       role="status"
       aria-live="polite"
-      aria-label="Loading Bengaluru transit map"
-      className="relative flex min-h-[360px] h-full w-full items-center justify-center overflow-hidden bg-[#F8FAFC] p-6"
+      aria-label="Loading Bengaluru route view"
+      className="relative flex h-full w-full items-center justify-center bg-[#F1F5F9]"
     >
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/80 px-6 py-5 text-center shadow-sm backdrop-blur-md">
-        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#0F766E]/10 text-[#0F766E]">
-          <MapPin className="h-5 w-5 animate-pulse" aria-hidden="true" />
+      <div className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/90 px-5 py-3.5 shadow-[0_8px_32px_rgba(15,23,42,0.08)] backdrop-blur-xl">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900/5 text-slate-800">
+          <MapPin className="h-4 w-4 animate-pulse" aria-hidden="true" />
         </span>
-        <div className="space-y-1">
-          <p className="text-sm font-semibold text-slate-900">
-            Loading Bengaluru corridor map
+        <div>
+          <p className="text-sm font-semibold tracking-tight text-slate-900">
+            Rendering live route
           </p>
-          <p className="text-xs text-slate-600">
-            Preparing BMTC bus &amp; Namma Metro stop pins...
-          </p>
+          <p className="text-xs text-slate-500">BLRGo Bengaluru</p>
         </div>
       </div>
     </div>
@@ -45,7 +50,7 @@ const TransitMapInner = dynamic(() => import('./TransitMapInner'), {
 });
 
 /**
- * Client-only wrapper loading the OpenStreetMap + Leaflet corridor map without SSR.
+ * Client-only wrapper loading the OpenStreetMap + Leaflet map without SSR.
  */
 export function TransitMap(props: TransitMapProps) {
   return <TransitMapInner {...props} />;

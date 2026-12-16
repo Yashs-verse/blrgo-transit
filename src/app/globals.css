@@ -12,8 +12,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plus-jakarta);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
 @layer base {
@@ -22,6 +22,13 @@
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .leaflet-container {
+    font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background-color: #f1f5f9;
+    touch-action: pan-x pan-y;
   }
 
   .leaflet-container img,
@@ -29,4 +36,156 @@
     max-width: none !important;
     max-height: none !important;
   }
+
+  .leaflet-tile-pane {
+    filter: saturate(0.72) brightness(1.04) contrast(0.95);
+  }
+}
+
+@layer components {
+  .leaflet-bottom.leaflet-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    margin-bottom: max(14px, env(safe-area-inset-bottom));
+    margin-right: 14px;
+  }
+
+  .leaflet-control-zoom {
+    border: 1px solid rgba(226, 232, 240, 0.9) !important;
+    border-radius: 14px !important;
+    overflow: hidden;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08) !important;
+    background: rgba(255, 255, 255, 0.92) !important;
+    backdrop-filter: blur(12px);
+    margin: 0 !important;
+  }
+
+  .leaflet-control-zoom a {
+    width: 38px !important;
+    height: 38px !important;
+    line-height: 36px !important;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    color: #1e293b !important;
+    background: transparent !important;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.75) !important;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .leaflet-control-zoom a:last-child {
+    border-bottom: none !important;
+  }
+
+  .leaflet-control-zoom a:hover {
+    background-color: rgba(241, 245, 249, 0.95) !important;
+    color: #0f172a !important;
+  }
+
+  .leaflet-control-attribution {
+    background: rgba(255, 255, 255, 0.75) !important;
+    backdrop-filter: blur(8px);
+    border-radius: 8px !important;
+    padding: 2px 7px !important;
+    font-size: 10px !important;
+    line-height: 1.4 !important;
+    color: #64748b !important;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+    margin: 0 !important;
+  }
+
+  .leaflet-control-attribution a {
+    color: #475569 !important;
+  }
+
+  .leaflet-tooltip.transit-pill-tooltip {
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid rgba(226, 232, 240, 0.95);
+    border-radius: 9999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #0f172a;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+    white-space: nowrap;
+  }
+
+  .leaflet-tooltip.transit-pill-tooltip-dark {
+    background: #0f172a;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 9999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+    white-space: nowrap;
+  }
+
+  .leaflet-tooltip.transit-pill-tooltip::before,
+  .leaflet-tooltip.transit-pill-tooltip-dark::before {
+    display: none;
+  }
+
+  .transit-stop-pin {
+    transition: transform 150ms ease;
+  }
+  .transit-stop-pin:hover {
+    transform: scale(1.22);
+  }
+}
+
+@keyframes mapReveal {
+  0% {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes panelSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-map-reveal {
+  animation: mapReveal 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-panel-enter {
+  animation: panelSlideIn 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.panel-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.panel-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+.panel-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
 }

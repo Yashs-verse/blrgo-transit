@@ -17,10 +17,14 @@ import {
   isOutsideCorridor,
   isValidLatLng,
 } from '@/lib/geo';
+import { buildCommuterAppLinks } from '@/lib/rideLinks';
 import {
   buildCoPilotSteps,
   buildTransitGraph,
   findNearbyStops,
+  formatMinutes12h,
+  getUpcomingStopDepartures,
+  parseTimeToMinutes,
   planJourneys,
   rerouteFromStop,
 } from '@/lib/routingEngine';
@@ -108,17 +112,18 @@ describe('geo.ts', () => {
     expect(estimateRapidoBikeFareInr(5)).toBe(75);
     expect(estimateUberCabFareInr(5)).toBe(170);
 
-    // BMTC & Metro slabs
+    // Official 2025/2026 BMTC & Namma Metro slabs
     expect(estimateTransitFareInr('ordinary', 1.5)).toBe(10);
-    expect(estimateTransitFareInr('ordinary', 28.1)).toBe(44);
+    expect(estimateTransitFareInr('ordinary', 28.1)).toBe(45);
     expect(estimateTransitFareInr('vajra_ac', 1)).toBe(20);
     expect(estimateTransitFareInr('vajra_ac', 30)).toBe(90);
-    expect(estimateTransitFareInr('vayu_vajra', 2)).toBe(50);
-    expect(estimateTransitFareInr('vayu_vajra', 30)).toBe(140);
-    expect(estimateTransitFareInr('metro_green', 1.8)).toBe(10);
-    expect(estimateTransitFareInr('metro_purple', 7.8)).toBe(40);
-    expect(estimateTransitFareInr('metro_purple', 12.6)).toBe(60);
-    expect(estimateTransitFareInr('metro_purple', 28)).toBe(90);
+    expect(estimateTransitFareInr('vayu_vajra', 2)).toBe(60);
+    expect(estimateTransitFareInr('vayu_vajra', 30)).toBe(350);
+    expect(estimateTransitFareInr('vayu_vajra', 42)).toBe(425);
+    expect(estimateTransitFareInr('metro_green', 1.8)).toBe(11);
+    expect(estimateTransitFareInr('metro_purple', 7.8)).toBe(42);
+    expect(estimateTransitFareInr('metro_purple', 12.6)).toBe(63);
+    expect(estimateTransitFareInr('metro_purple', 28)).toBe(95);
   });
 });
 
@@ -150,7 +155,7 @@ describe('routingEngine.ts', () => {
     expect(fwdDirect).toBeDefined();
     expect(fwdDirect!.transferCount).toBe(0);
     expect(fwdDirect!.totalDurationMins).toBe(64);
-    expect(fwdDirect!.totalFareInr).toBe(44);
+    expect(fwdDirect!.totalFareInr).toBe(45);
     expect(fwdDirect!.legs[0].intermediateStops[0].id).toBe('yelahanka-new-town');
     expect(
       fwdDirect!.legs[0].intermediateStops[
@@ -171,7 +176,7 @@ describe('routingEngine.ts', () => {
     expect(revDirect).toBeDefined();
     expect(revDirect!.transferCount).toBe(0);
     expect(revDirect!.totalDurationMins).toBe(64);
-    expect(revDirect!.totalFareInr).toBe(44);
+    expect(revDirect!.totalFareInr).toBe(45);
     expect(revDirect!.legs[0].intermediateStops[0].id).toBe('mekhri-circle');
     expect(
       revDirect!.legs[0].intermediateStops[
@@ -199,8 +204,8 @@ describe('routingEngine.ts', () => {
     );
     expect(metroInterchange).toBeDefined();
     expect(metroInterchange!.transferCount).toBe(1);
-    // Unpaid-area Green+Purple interchange uses combined distance (6.4 + 7.8 = 14.2 km -> ₹60)
-    expect(metroInterchange!.totalFareInr).toBe(60);
+    // Unpaid-area Green+Purple interchange uses combined distance (6.4 + 7.8 = 14.2 km -> ₹63)
+    expect(metroInterchange!.totalFareInr).toBe(63);
 
     // Bus 285-M + Hub Walk (majestic-bus -> majestic-metro) + Purple Line
     const svitToMgRoad = planJourneys({
@@ -395,6 +400,64 @@ describe('routingEngine.ts', () => {
     expect(svitMissed.primaryOptions.length).toBeGreaterThan(0);
     expect(svitMissed.primaryOptions[0].tier).toBe('smart_hybrid');
     expect(svitMissed.primaryOptions[0].legs[0].mode).toBe('connector');
+  });
+
+  it('computes time-based GTFS departure schedules, after-hours service status, and commuter app redirects', () => {
+    expect(parseTimeToMinutes('08:15')).toBe(495);
+    expect(parseTimeToMinutes('25:00')).toBeUndefined();
+    expect(formatMinutes12h(495)).toBe('8:15 AM');
+    expect(formatMinutes12h(1162)).toBe('7:22 PM');
+
+    // Daytime 08:15 AM (495 mins) should be operating with concrete departure & arrival labels
+    const daytime = planJourneys({
+      originStopId: 'svit-gate',
+      destinationStopId: 'majestic-bus',
+      filter: 'balanced',
+      graph: GRAPH,
+      departureMins: 495,
+    });
+    expect(daytime.primaryOptions.length).toBeGreaterThan(0);
+    const dayOpt = daytime.primaryOptions[0];
+    expect(dayOpt.serviceStatus).toBe('operating');
+    expect(dayOpt.departAtLabel).toBeTruthy();
+    expect(dayOpt.arriveAtLabel).toBeTruthy();
+    expect(dayOpt.legs[0].nextDepartures?.length).toBeGreaterThan(0);
+
+    // Late night 01:30 AM (90 mins) should mark transit routes as after_hours while cabs remain operating
+    const afterHours = planJourneys({
+      originStopId: 'svit-gate',
+      destinationStopId: 'majestic-bus',
+      filter: 'balanced',
+      graph: GRAPH,
+      departureMins: 90,
+    });
+    expect(afterHours.primaryOptions[0].serviceStatus).toBe('after_hours');
+    expect(afterHours.fallbackOptions[0].serviceStatus).toBe('operating');
+
+    // Upcoming stop departures lookup at Hebbal
+    const hebbalDeps = getUpcomingStopDepartures('hebbal', 495, GRAPH, 6);
+    expect(hebbalDeps.length).toBeGreaterThan(0);
+    expect(hebbalDeps[0].nextDepartures.length).toBeGreaterThan(0);
+
+    // Commuter deep-link generator includes Uber, Ola, Live Ride & Transit, Namma Yatri, Rapido
+    const hebbal = GRAPH.stopsById.get('hebbal')!;
+    const majestic = GRAPH.stopsById.get('majestic-bus')!;
+    const links = buildCommuterAppLinks({
+      from: { lat: hebbal.lat, lng: hebbal.lng },
+      to: { lat: majestic.lat, lng: majestic.lng },
+      fromLabel: hebbal.name,
+      toLabel: majestic.name,
+    });
+    expect(links.map((l) => l.id)).toEqual([
+      'uber',
+      'ola',
+      'google_directions',
+      'namma_yatri',
+      'rapido',
+    ]);
+    expect(links.find((l) => l.id === 'uber')?.href).toContain('m.uber.com');
+    expect(links.find((l) => l.id === 'ola')?.href).toContain('book.olacabs.com');
+    expect(links.find((l) => l.id === 'google_directions')?.href).toContain('google.com/maps/dir');
   });
 });
 

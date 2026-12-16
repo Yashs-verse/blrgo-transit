@@ -1,58 +1,147 @@
-import {
-  CORRIDOR_PRESETS,
-  CORRIDOR_ROUTE_STOPS,
-  CORRIDOR_ROUTES,
-  CORRIDOR_STOPS,
-  HUB_WALK_EDGES,
-} from '@/data/transitData';
-import type { TransitNetwork } from '@/types/transit';
+import gtfsRaw from '@/data/bengaluru-gtfs.json';
+import { CORRIDOR_PRESETS } from '@/data/transitData';
+import type {
+  HubWalkEdge,
+  Route,
+  RouteServiceTier,
+  RouteStop,
+  Stop,
+  TransitNetwork,
+} from '@/types/transit';
 import type { TransitRepository } from './transitRepository';
 
-function buildNormalizedLocalNetwork(): TransitNetwork {
-  const stopIds = new Set(CORRIDOR_STOPS.map((s) => s.id));
-  const routeIds = new Set(CORRIDOR_ROUTES.map((r) => r.id));
+interface CompactGtfsJson {
+  tiers: RouteServiceTier[];
+  stops: Array<[string, string, string, number, number, string, number]>;
+  routes: Array<
+    [
+      string,
+      string,
+      string,
+      number,
+      number,
+      number,
+      number,
+      string,
+      Array<[number, number, number]>,
+      number[]?,
+    ]
+  >;
+  hubWalks: Array<[string, string, number, number, string]>;
+}
 
-  const stops = CORRIDOR_STOPS.map((stop) => ({
-    ...stop,
-    aliases: [...stop.aliases],
-  }));
+let cachedCityNetwork: TransitNetwork | null = null;
 
-  const routes = CORRIDOR_ROUTES.map((route) => ({ ...route }));
+function buildCityWideLocalNetwork(): TransitNetwork {
+  if (cachedCityNetwork) {
+    return cachedCityNetwork;
+  }
 
-  const routeStops = CORRIDOR_ROUTE_STOPS.filter(
-    (rs) => routeIds.has(rs.route_id) && stopIds.has(rs.stop_id),
-  )
-    .map((rs) => ({ ...rs }))
-    .sort((a, b) => {
-      if (a.route_id !== b.route_id) {
-        return a.route_id.localeCompare(b.route_id);
-      }
-      return a.stop_sequence - b.stop_sequence;
+  const data = gtfsRaw as unknown as CompactGtfsJson;
+  const tiers = data.tiers;
+
+  const stops: Stop[] = data.stops.map((tuple) => {
+    const [id, name, area, lat, lng, landmark, flags] = tuple;
+    return {
+      id,
+      name,
+      area,
+      lat,
+      lng,
+      landmark,
+      aliases: [],
+      is_interchange: (flags & 1) !== 0,
+      has_shelter: (flags & 2) !== 0,
+      has_seating: (flags & 4) !== 0,
+      has_lighting: (flags & 8) !== 0,
+      is_metro_interchange: (flags & 16) !== 0,
+      is_wheelchair_accessible: (flags & 32) !== 0,
+    };
+  });
+
+  const stopIds = new Set(stops.map((s) => s.id));
+  const routes: Route[] = [];
+  const routeStops: RouteStop[] = [];
+
+  for (const rTuple of data.routes) {
+    const [
+      id,
+      code,
+      name,
+      isMetro,
+      tierIdx,
+      headwayMins,
+      isBidirectional,
+      colorHex,
+      stopEntries,
+      departureMins,
+    ] = rTuple;
+
+    // Extend curated 285-M corridor window to real BMTC hours (04:00 AM - 11:10 PM)
+    const effectiveDepartureMins =
+      id === 'bmtc-285m'
+        ? Array.from({ length: 78 }, (_, idx) => 240 + idx * 15).filter((m) => m <= 1390)
+        : Array.isArray(departureMins)
+          ? departureMins
+          : undefined;
+
+    routes.push({
+      id,
+      code,
+      name,
+      mode: isMetro === 1 ? 'metro' : 'bus',
+      service_tier: tiers[tierIdx] ?? 'ordinary',
+      headway_mins: headwayMins,
+      is_bidirectional: isBidirectional === 1,
+      color_hex: colorHex,
+      departure_mins: effectiveDepartureMins,
     });
 
-  const hubWalkEdges = HUB_WALK_EDGES.filter(
-    (edge) => stopIds.has(edge.from_stop_id) && stopIds.has(edge.to_stop_id),
-  ).map((edge) => ({ ...edge }));
+    for (let seq = 0; seq < stopEntries.length; seq += 1) {
+      const [stopIdx, minsFromStart, distKm] = stopEntries[seq];
+      const stop = stops[stopIdx];
+      if (!stop) continue;
+      routeStops.push({
+        route_id: id,
+        stop_id: stop.id,
+        stop_sequence: seq + 1,
+        mins_from_start: minsFromStart,
+        distance_from_start_km: distKm,
+      });
+    }
+  }
+
+  const hubWalkEdges: HubWalkEdge[] = data.hubWalks
+    .filter(([fromId, toId]) => stopIds.has(fromId) && stopIds.has(toId))
+    .map(([fromId, toId, distMeters, walkMins, guidance]) => ({
+      from_stop_id: fromId,
+      to_stop_id: toId,
+      distance_meters: distMeters,
+      walk_mins: walkMins,
+      guidance,
+    }));
 
   const presets = CORRIDOR_PRESETS.filter(
     (preset) =>
       stopIds.has(preset.origin_stop_id) && stopIds.has(preset.destination_stop_id),
   ).map((preset) => ({ ...preset }));
 
-  return {
+  cachedCityNetwork = {
     stops,
     routes,
     routeStops,
     hubWalkEdges,
     presets,
   };
+
+  return cachedCityNetwork;
 }
 
 /**
- * Phase 1 local repository adapter returning the curated North-to-Central Bengaluru network.
+ * Full Bengaluru city-wide local repository backed by compiled BMTC & BMRCL GTFS feeds.
  */
 export const localTransitRepo: TransitRepository = {
   async getNetwork(): Promise<TransitNetwork> {
-    return buildNormalizedLocalNetwork();
+    return buildCityWideLocalNetwork();
   },
 };

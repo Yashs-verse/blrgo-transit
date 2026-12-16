@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getTransitNetwork } from '@/lib/repositories/transitRepository';
+import { getTransitGraph } from '@/lib/repositories/transitRepository';
 import {
-  buildTransitGraph,
+  formatMinutes12h,
+  getCurrentBengaluruMinutes,
+  parseTimeToMinutes,
   planJourneys,
   rerouteFromStop,
 } from '@/lib/routingEngine';
@@ -95,8 +97,51 @@ export async function POST(request: Request) {
     }
   }
 
-  const network = await getTransitNetwork();
-  const graph = buildTransitGraph(network);
+  let departureMins = getCurrentBengaluruMinutes();
+  if (rawBody.departureMins !== undefined && rawBody.departureMins !== null) {
+    if (
+      typeof rawBody.departureMins !== 'number' ||
+      !Number.isFinite(rawBody.departureMins) ||
+      rawBody.departureMins < 0 ||
+      rawBody.departureMins >= 1440
+    ) {
+      return NextResponse.json(
+        {
+          error: 'departureMins must be a number in [0, 1439].',
+          code: 'INVALID_DEPARTURE_TIME',
+        },
+        { status: 400 },
+      );
+    }
+    departureMins = Math.round(rawBody.departureMins) % 1440;
+  } else if (
+    rawBody.departureTime !== undefined &&
+    rawBody.departureTime !== null &&
+    rawBody.departureTime !== ''
+  ) {
+    if (typeof rawBody.departureTime !== 'string') {
+      return NextResponse.json(
+        {
+          error: 'departureTime must be a "HH:MM" 24-hour string.',
+          code: 'INVALID_DEPARTURE_TIME',
+        },
+        { status: 400 },
+      );
+    }
+    const parsedTime = parseTimeToMinutes(rawBody.departureTime);
+    if (parsedTime === undefined) {
+      return NextResponse.json(
+        {
+          error: 'Invalid departureTime format. Expected "HH:MM".',
+          code: 'INVALID_DEPARTURE_TIME',
+        },
+        { status: 400 },
+      );
+    }
+    departureMins = parsedTime;
+  }
+
+  const graph = await getTransitGraph();
 
   if (!graph.stopsById.has(currentStopId)) {
     return NextResponse.json(
@@ -125,13 +170,23 @@ export async function POST(request: Request) {
         missedRouteId,
         filter: preference,
         graph,
+        departureMins,
       })
     : planJourneys({
         originStopId: currentStopId,
         destinationStopId,
         filter: preference,
         graph,
+        departureMins,
       });
 
-  return NextResponse.json({ result, preference }, { status: 200 });
+  return NextResponse.json(
+    {
+      result,
+      preference,
+      departureMins,
+      departureTimeLabel: formatMinutes12h(departureMins),
+    },
+    { status: 200 },
+  );
 }

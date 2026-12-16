@@ -43,3 +43,8 @@ supabase/.temp/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# temporary gtfs downloads
+.tmp-gtfs/
+
+.vercel

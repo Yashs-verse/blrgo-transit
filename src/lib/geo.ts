@@ -112,7 +112,8 @@ export function isOutsideCorridor(
 }
 
 /**
- * Estimates integer INR transit fare using verified BMTC and Namma Metro slabs.
+ * Estimates integer INR transit fare using official 2025/2026 BMTC stage slabs
+ * and BMRCL Namma Metro distance-based fare zones.
  */
 export function estimateTransitFareInr(
   tier: RouteServiceTier,
@@ -121,29 +122,46 @@ export function estimateTransitFareInr(
   const dist = Number.isFinite(distanceKm) ? Math.max(0, distanceKm) : 0;
 
   switch (tier) {
-    case 'ordinary':
-      return Math.round(
-        Math.min(44, Math.max(10, 10 + Math.floor(dist / 3) * 5)),
-      );
-    case 'vajra_ac':
-      return Math.round(
-        Math.min(90, Math.max(20, 20 + Math.floor(dist / 3) * 10)),
-      );
-    case 'vayu_vajra':
-      return Math.round(
-        Math.min(140, Math.max(50, 50 + Math.floor(dist / 3) * 15)),
-      );
-    case 'metro_green':
-    case 'metro_purple': {
+    case 'ordinary': {
       if (dist <= 2) return 10;
-      if (dist <= 4) return 20;
-      if (dist <= 6) return 30;
-      if (dist <= 8) return 40;
-      if (dist <= 10) return 50;
-      if (dist <= 15) return 60;
-      if (dist <= 20) return 70;
-      if (dist <= 25) return 80;
+      if (dist <= 4) return 15;
+      if (dist <= 6) return 20;
+      if (dist <= 10) return 25;
+      if (dist <= 14) return 30;
+      if (dist <= 18) return 35;
+      if (dist <= 24) return 40;
+      return 45;
+    }
+    case 'vajra_ac': {
+      if (dist <= 2) return 20;
+      if (dist <= 5) return 30;
+      if (dist <= 9) return 40;
+      if (dist <= 13) return 50;
+      if (dist <= 18) return 60;
+      if (dist <= 24) return 75;
       return 90;
+    }
+    case 'vayu_vajra': {
+      if (dist <= 5) return 60;
+      if (dist <= 10) return 120;
+      if (dist <= 18) return 210;
+      if (dist <= 28) return 290;
+      if (dist <= 38) return 350;
+      return 425;
+    }
+    case 'metro_green':
+    case 'metro_purple':
+    case 'metro_yellow':
+    case 'metro_pink': {
+      if (dist <= 2) return 11;
+      if (dist <= 4) return 21;
+      if (dist <= 6) return 32;
+      if (dist <= 8) return 42;
+      if (dist <= 10) return 53;
+      if (dist <= 15) return 63;
+      if (dist <= 20) return 74;
+      if (dist <= 25) return 84;
+      return 95;
     }
   }
 }

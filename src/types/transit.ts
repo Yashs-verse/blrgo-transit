@@ -10,7 +10,9 @@ export type RouteServiceTier =
   | 'vajra_ac'
   | 'vayu_vajra'
   | 'metro_green'
-  | 'metro_purple';
+  | 'metro_purple'
+  | 'metro_yellow'
+  | 'metro_pink';
 
 /**
  * Relational `stops` table mirror (Phase 1 local seed -> Phase 2 PostgreSQL).
@@ -43,6 +45,7 @@ export interface Route {
   headway_mins: number;
   is_bidirectional: boolean;
   color_hex: string;
+  departure_mins?: number[];
 }
 
 /**
@@ -90,7 +93,12 @@ export interface TransitNetwork {
   presets: CorridorPreset[];
 }
 
-export type JourneyTier = 'direct' | 'transfer_1' | 'smart_hybrid' | 'fallback';
+export type JourneyTier =
+  | 'direct'
+  | 'transfer_1'
+  | 'transfer_2'
+  | 'smart_hybrid'
+  | 'fallback';
 
 export type RouteFilterMode = 'cheapest' | 'balanced' | 'fewest_transfers';
 
@@ -117,6 +125,13 @@ export interface JourneyLeg {
   landmarkCue?: string;
   headwayMins?: number;
   providerName?: string;
+  departAtLabel?: string;
+  arriveAtLabel?: string;
+  waitMins?: number;
+  nextDepartures?: string[];
+  serviceStatus?: 'operating' | 'last_bus' | 'after_hours';
+  pathCoords?: [number, number][];
+  stopCount?: number;
 }
 
 export interface JourneyOption {
@@ -131,6 +146,10 @@ export interface JourneyOption {
   savingsVsCabInr: number;
   directCabFareInr: number;
   connectorReason?: string;
+  departAtLabel?: string;
+  arriveAtLabel?: string;
+  nextDepartureInMins?: number;
+  serviceStatus?: 'operating' | 'last_bus' | 'after_hours';
 }
 
 export interface JourneySearchResult {
@@ -140,6 +159,19 @@ export interface JourneySearchResult {
   fallbackOptions: JourneyOption[];
 }
 
+export interface StopDepartureSchedule {
+  routeId: string;
+  routeCode: string;
+  routeName: string;
+  mode: 'bus' | 'metro';
+  serviceTier?: RouteServiceTier;
+  colorHex: string;
+  destinationName: string;
+  nextDepartures: string[];
+  waitMins: number;
+  serviceStatus: 'operating' | 'last_bus' | 'after_hours';
+}
+
 export interface NearbyStopResult {
   stop: Stop;
   rawKm: number;
@@ -147,6 +179,7 @@ export interface NearbyStopResult {
   walkMins: number;
   routes: Route[];
   requiresConnector: boolean;
+  upcomingDepartures?: StopDepartureSchedule[];
 }
 
 export type CoPilotStepKind =

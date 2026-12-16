@@ -3,22 +3,24 @@
 import {
   ArrowRight,
   ArrowUpDown,
+  Building2,
+  Bus,
+  Clock,
+  GraduationCap,
+  History,
+  Hospital,
+  Loader2,
   LocateFixed,
   MapPin,
-  Navigation,
-  Search,
-  Sparkles,
+  ShoppingBag,
+  TrainFront,
   TriangleAlert,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type GeocodePlaceResult, searchStopsAndPlaces } from '@/lib/apiClient';
 import { cn } from '@/lib/cn';
-import type {
-  CorridorPreset,
-  LatLngPoint,
-  RouteFilterMode,
-  Stop,
-} from '@/types/transit';
+import type { LatLngPoint, RouteFilterMode, Stop } from '@/types/transit';
 
 export type GpsDetectionStatus =
   | 'idle'
@@ -27,73 +29,150 @@ export type GpsDetectionStatus =
   | 'error'
   | 'outside_corridor';
 
+export interface SelectedEndpoint {
+  label: string;
+  subtitle?: string;
+  stopId?: string;
+  point?: LatLngPoint;
+}
+
+export interface RecentTripItem {
+  id: string;
+  origin: SelectedEndpoint;
+  destination: SelectedEndpoint;
+}
+
 export interface JourneySearchProps {
   stops: Stop[];
-  presets: CorridorPreset[];
-  originStopId: string | null;
-  destinationStopId: string | null;
+  origin: SelectedEndpoint | null;
+  destination: SelectedEndpoint | null;
   userLocation: LatLngPoint | null;
-  filter: RouteFilterMode;
   gpsStatus: GpsDetectionStatus;
   gpsMessage: string | null;
   focusOriginNonce: number;
-  onSelectOrigin: (stopId: string | null) => void;
-  onSelectDestination: (stopId: string | null) => void;
+  variant?: 'hero' | 'compact';
+  filter?: RouteFilterMode;
+  onChangeFilter?: (filter: RouteFilterMode) => void;
+  departureTime?: string | null;
+  onChangeDepartureTime?: (time: string | null) => void;
+  recentTrips?: RecentTripItem[];
+  onSelectRecentTrip?: (trip: RecentTripItem) => void;
+  onSubmitSearch?: () => void;
+  onRequestMapPick?: (role: 'origin' | 'destination') => void;
+  onSelectOrigin: (endpoint: SelectedEndpoint | null) => void;
+  onSelectDestination: (endpoint: SelectedEndpoint | null) => void;
   onSwap: () => void;
-  onSelectPreset: (preset: CorridorPreset) => void;
-  onChangeFilter: (filter: RouteFilterMode) => void;
   onRequestLocation: () => void;
-  onSubmitSearch: () => void;
 }
 
-const FILTER_OPTIONS: { value: RouteFilterMode; label: string; hint: string }[] = [
-  { value: 'cheapest', label: 'Cheapest', hint: 'Lowest total ₹ fare' },
-  { value: 'balanced', label: 'Balanced', hint: 'Best cost & time' },
-  { value: 'fewest_transfers', label: 'Fewest Transfers', hint: 'Direct rides first' },
+interface QuickDestinationChip {
+  label: string;
+  stopId: string;
+  fallbackLatLng: LatLngPoint;
+}
+
+const QUICK_DESTINATIONS: QuickDestinationChip[] = [
+  { label: 'Majestic', stopId: 'majestic-bus', fallbackLatLng: { lat: 12.9782, lng: 77.5722 } },
+  { label: 'Indiranagar', stopId: 'indiranagar-metro', fallbackLatLng: { lat: 12.9786, lng: 77.6388 } },
+  { label: 'Hebbal', stopId: 'hebbal', fallbackLatLng: { lat: 13.042, lng: 77.5914 } },
+  { label: 'Manyata', stopId: 'manyata-tech-park', fallbackLatLng: { lat: 13.0448, lng: 77.6221 } },
+  { label: 'Electronic City', stopId: 'bmtc-electronic-city', fallbackLatLng: { lat: 12.8452, lng: 77.6602 } },
+  { label: 'Whitefield', stopId: 'metro-whitefield-kadugodi', fallbackLatLng: { lat: 12.9956, lng: 77.7576 } },
+  { label: 'Koramangala', stopId: 'bmtc-water-tank-koramangala', fallbackLatLng: { lat: 12.9317, lng: 77.6248 } },
 ];
 
-function matchesStopQuery(stop: Stop, query: string): boolean {
-  const normalized = query.trim().toLowerCase();
-  if (!normalized) return true;
-  if (stop.name.toLowerCase().includes(normalized)) return true;
-  if (stop.area.toLowerCase().includes(normalized)) return true;
-  if (stop.landmark.toLowerCase().includes(normalized)) return true;
-  return stop.aliases.some((alias) => alias.toLowerCase().includes(normalized));
+const HERO_FILTER_OPTIONS: { value: RouteFilterMode; label: string }[] = [
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'cheapest', label: 'Cheapest' },
+  { value: 'fewest_transfers', label: 'Fewest Changes' },
+];
+
+function PlaceCategoryBadge({
+  category,
+  isSelected,
+}: {
+  category?: string;
+  isSelected: boolean;
+}) {
+  const base = isSelected
+    ? 'bg-white/15 text-white'
+    : 'bg-slate-100 text-slate-600';
+
+  if (category === 'Campus') {
+    return (
+      <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold', base)}>
+        <GraduationCap className="h-2.5 w-2.5" aria-hidden="true" />
+        Campus
+      </span>
+    );
+  }
+  if (category === 'Office') {
+    return (
+      <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold', base)}>
+        <Building2 className="h-2.5 w-2.5" aria-hidden="true" />
+        Office
+      </span>
+    );
+  }
+  if (category === 'Hospital') {
+    return (
+      <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold', base)}>
+        <Hospital className="h-2.5 w-2.5" aria-hidden="true" />
+        Hospital
+      </span>
+    );
+  }
+  if (category === 'Mall') {
+    return (
+      <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold', base)}>
+        <ShoppingBag className="h-2.5 w-2.5" aria-hidden="true" />
+        Mall
+      </span>
+    );
+  }
+  return (
+    <span className={cn('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold', base)}>
+      <MapPin className="h-2.5 w-2.5" aria-hidden="true" />
+      {category ?? 'Place'}
+    </span>
+  );
 }
 
-interface StopAutocompleteFieldProps {
-  label: string;
+interface InlinePlaceInputProps {
+  roleLabel: string;
   placeholder: string;
-  stops: Stop[];
-  selectedStopId: string | null;
-  excludedStopId: string | null;
+  localStops: Stop[];
+  selected: SelectedEndpoint | null;
+  excludedStopId?: string;
   inputRef?: React.RefObject<HTMLInputElement | null>;
-  onSelectStop: (stopId: string | null) => void;
+  trailingAction?: React.ReactNode;
+  onPickOnMap?: () => void;
+  onSelectEndpoint: (endpoint: SelectedEndpoint | null) => void;
 }
 
-function StopAutocompleteField({
-  label,
+function InlinePlaceInput({
+  roleLabel,
   placeholder,
-  stops,
-  selectedStopId,
+  localStops,
+  selected,
   excludedStopId,
   inputRef,
-  onSelectStop,
-}: StopAutocompleteFieldProps) {
+  trailingAction,
+  onPickOnMap,
+  onSelectEndpoint,
+}: InlinePlaceInputProps) {
   const fieldId = useId();
   const listboxId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-
-  const selectedStop = useMemo(
-    () => stops.find((stop) => stop.id === selectedStopId) ?? null,
-    [stops, selectedStopId],
-  );
+  const searchSeqRef = useRef(0);
 
   const [draftQuery, setDraftQuery] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [remoteResults, setRemoteResults] = useState<GeocodePlaceResult[] | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
 
-  const query = isEditing ? draftQuery : (selectedStop?.name ?? '');
+  const query = isEditing ? draftQuery : (selected?.label ?? '');
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -109,19 +188,66 @@ function StopAutocompleteField({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  const filteredStops = useMemo(() => {
-    const searchText = isEditing ? draftQuery : '';
-    return stops.filter((stop) => {
-      if (stop.id === excludedStopId && searchText.trim().length > 0) {
-        return matchesStopQuery(stop, searchText);
-      }
-      return matchesStopQuery(stop, searchText);
-    });
-  }, [stops, excludedStopId, isEditing, draftQuery]);
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = (isEditing ? draftQuery : '').trim();
 
-  const handleChooseStop = (stop: Stop) => {
-    onSelectStop(stop.id);
-    setDraftQuery(stop.name);
+    const seq = ++searchSeqRef.current;
+    const timer = setTimeout(() => {
+      setIsSearching(true);
+      searchStopsAndPlaces(trimmed)
+        .then((results) => {
+          if (seq === searchSeqRef.current) {
+            setRemoteResults(results);
+          }
+        })
+        .catch(() => {
+          if (seq === searchSeqRef.current) {
+            setRemoteResults(null);
+          }
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) {
+            setIsSearching(false);
+          }
+        });
+    }, trimmed.length === 0 ? 0 : 150);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, isEditing, draftQuery]);
+
+  const localFallbackItems = useMemo<GeocodePlaceResult[]>(() => {
+    const q = (isEditing ? draftQuery : '').trim().toLowerCase();
+    const matched = localStops.filter((stop) => {
+      if (!q) return stop.is_metro_interchange || stop.is_interchange;
+      return (
+        stop.name.toLowerCase().includes(q) ||
+        stop.area.toLowerCase().includes(q)
+      );
+    });
+    return matched.slice(0, 8).map((stop) => ({
+      id: `stop-${stop.id}`,
+      kind: 'stop',
+      label: stop.name,
+      subtitle: stop.area,
+      lat: stop.lat,
+      lng: stop.lng,
+      stopId: stop.id,
+      hasBus: !stop.is_metro_interchange,
+      hasMetro: stop.is_metro_interchange,
+    }));
+  }, [localStops, isEditing, draftQuery]);
+
+  const suggestions = remoteResults ?? localFallbackItems;
+
+  const handleChoose = (item: GeocodePlaceResult) => {
+    onSelectEndpoint({
+      label: item.label,
+      subtitle: item.subtitle,
+      stopId: item.stopId,
+      point: { lat: item.lat, lng: item.lng },
+    });
+    setDraftQuery(item.label);
     setIsEditing(false);
     setIsOpen(false);
   };
@@ -129,24 +255,18 @@ function StopAutocompleteField({
   const handleClear = () => {
     setDraftQuery('');
     setIsEditing(true);
-    onSelectStop(null);
+    setRemoteResults(null);
+    onSelectEndpoint(null);
     setIsOpen(true);
   };
 
   return (
     <div ref={containerRef} className="relative">
-      <label
-        htmlFor={fieldId}
-        className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-slate-600"
-      >
-        {label}
+      <label htmlFor={fieldId} className="sr-only">
+        {roleLabel}
       </label>
 
-      <div className="relative flex items-center">
-        <Search
-          className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400"
-          aria-hidden="true"
-        />
+      <div className="flex items-center gap-1 pr-10">
         <input
           ref={inputRef}
           id={fieldId}
@@ -159,7 +279,7 @@ function StopAutocompleteField({
           value={query}
           placeholder={placeholder}
           onFocus={() => {
-            setDraftQuery(selectedStop?.name ?? '');
+            setDraftQuery(selected?.label ?? '');
             setIsEditing(true);
             setIsOpen(true);
           }}
@@ -169,87 +289,151 @@ function StopAutocompleteField({
             setIsEditing(true);
             setIsOpen(true);
             if (!nextValue.trim()) {
-              onSelectStop(null);
+              onSelectEndpoint(null);
             }
           }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               setIsOpen(false);
               setIsEditing(false);
-            } else if (event.key === 'Enter' && isOpen && filteredStops.length > 0) {
+            } else if (event.key === 'Enter' && isOpen && suggestions.length > 0) {
               event.preventDefault();
-              handleChooseStop(filteredStops[0]);
+              handleChoose(suggestions[0]);
             }
           }}
-          className="min-h-[44px] w-full rounded-xl border border-slate-200/80 bg-white/92 py-2.5 pr-10 pl-10 text-[16px] font-normal leading-[1.5] text-slate-900 shadow-sm placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
+          className="h-11 min-w-0 flex-1 bg-transparent text-[16px] font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none sm:text-[14px]"
         />
+
+        {isSearching && isOpen && (
+          <Loader2
+            className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-400"
+            aria-hidden="true"
+          />
+        )}
+
         {query && (
           <button
             type="button"
             onClick={handleClear}
-            aria-label={`Clear ${label.toLowerCase()}`}
-            className="absolute right-1.5 flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
+            aria-label={`Clear ${roleLabel.toLowerCase()}`}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
-      </div>
 
-      {selectedStop && !isOpen && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-[12px] font-normal leading-[1.35] text-slate-600 break-words">
-          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
-          <span>
-            <span className="font-semibold text-slate-700">{selectedStop.area}</span>
-            {' · '}
-            {selectedStop.landmark}
-          </span>
-        </p>
-      )}
+        {trailingAction}
+      </div>
 
       {isOpen && (
         <div
           id={listboxId}
           role="listbox"
-          aria-label={`${label} suggestions`}
-          className="absolute z-30 mt-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200/80 bg-white/95 p-1.5 shadow-lg backdrop-blur-md"
+          aria-label={`${roleLabel} suggestions`}
+          className="panel-scroll absolute top-full -right-3 -left-[36px] z-50 mt-2 max-h-72 overflow-y-auto rounded-2xl border border-slate-200/95 bg-white p-1.5 shadow-[0_14px_40px_rgba(15,23,42,0.16)]"
         >
-          {filteredStops.length === 0 ? (
-            <div className="px-3 py-3 text-[16px] font-normal leading-[1.5] text-slate-600">
-              No matching corridor stop — try area names like Yelahanka, Hebbal, or Majestic
+          {suggestions.length === 0 ? (
+            <div className="px-3 py-2.5 text-xs text-slate-500">
+              {isSearching
+                ? 'Searching stops, schools, offices & landmarks...'
+                : 'No exact text match — try a nearby area name or drop a pin below.'}
             </div>
           ) : (
-            filteredStops.map((stop) => {
-              const isSelected = stop.id === selectedStopId;
-              const isOtherEndpoint = stop.id === excludedStopId;
+            suggestions.map((item) => {
+              const isSelected =
+                (item.stopId && item.stopId === selected?.stopId) ||
+                item.label === selected?.label;
+              const isOtherEndpoint =
+                Boolean(excludedStopId) && item.stopId === excludedStopId;
+
               return (
                 <button
-                  key={stop.id}
+                  key={item.id}
                   type="button"
                   role="option"
-                  aria-selected={isSelected}
-                  onClick={() => handleChooseStop(stop)}
+                  aria-selected={Boolean(isSelected)}
+                  onClick={() => handleChoose(item)}
                   className={cn(
-                    'flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#0F766E]',
+                    'flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors',
                     isSelected
-                      ? 'bg-teal-50 text-slate-900'
-                      : 'hover:bg-slate-100/80 text-slate-900',
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-900 hover:bg-slate-100/90',
                   )}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-[16px] font-semibold leading-[1.35] text-slate-900 break-words">
-                      {stop.name}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[12px] font-semibold text-slate-600">
-                      {stop.is_metro_interchange ? 'Metro Hub' : stop.area}
-                    </span>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className={cn(
+                        'truncate text-[13px] font-semibold tracking-tight',
+                        isSelected ? 'text-white' : 'text-slate-900',
+                      )}
+                    >
+                      {item.label}
+                    </p>
+                    <p
+                      className={cn(
+                        'truncate text-[11px]',
+                        isSelected ? 'text-slate-300' : 'text-slate-500',
+                      )}
+                    >
+                      {item.subtitle}
+                      {isOtherEndpoint ? ' · Selected on other field' : ''}
+                    </p>
                   </div>
-                  <span className="mt-0.5 text-[12px] font-normal leading-[1.35] text-slate-600 break-words">
-                    {stop.landmark}
-                    {isOtherEndpoint ? ' (currently set as other endpoint)' : ''}
-                  </span>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    {item.kind === 'place' ? (
+                      <PlaceCategoryBadge
+                        category={item.category}
+                        isSelected={Boolean(isSelected)}
+                      />
+                    ) : (
+                      <>
+                        {item.hasBus && (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
+                              isSelected
+                                ? 'bg-white/15 text-white'
+                                : 'bg-blue-50 text-blue-700',
+                            )}
+                          >
+                            <Bus className="h-2.5 w-2.5" aria-hidden="true" />
+                            Bus
+                          </span>
+                        )}
+                        {item.hasMetro && (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
+                              isSelected
+                                ? 'bg-emerald-400/20 text-emerald-200'
+                                : 'bg-emerald-50 text-emerald-700',
+                            )}
+                          >
+                            <TrainFront className="h-2.5 w-2.5" aria-hidden="true" />
+                            Metro
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </button>
               );
             })
+          )}
+          {onPickOnMap && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setIsEditing(false);
+                onPickOnMap();
+              }}
+              className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-slate-100 px-3 py-2.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+              <span>Drop a pin anywhere in Bengaluru</span>
+            </button>
           )}
         </div>
       )}
@@ -259,23 +443,28 @@ function StopAutocompleteField({
 
 export function JourneySearch({
   stops,
-  presets,
-  originStopId,
-  destinationStopId,
+  origin,
+  destination,
   userLocation,
-  filter,
   gpsStatus,
   gpsMessage,
   focusOriginNonce,
+  variant = 'hero',
+  filter = 'balanced',
+  onChangeFilter,
+  departureTime = null,
+  onChangeDepartureTime,
+  recentTrips = [],
+  onSelectRecentTrip,
+  onSubmitSearch,
+  onRequestMapPick,
   onSelectOrigin,
   onSelectDestination,
   onSwap,
-  onSelectPreset,
-  onChangeFilter,
   onRequestLocation,
-  onSubmitSearch,
 }: JourneySearchProps) {
   const originInputRef = useRef<HTMLInputElement | null>(null);
+  const destinationInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (focusOriginNonce > 0) {
@@ -284,233 +473,285 @@ export function JourneySearch({
   }, [focusOriginNonce]);
 
   const sameEndpoint =
-    Boolean(originStopId) &&
-    Boolean(destinationStopId) &&
-    originStopId === destinationStopId;
+    Boolean(origin?.stopId) &&
+    Boolean(destination?.stopId) &&
+    origin?.stopId === destination?.stopId;
 
-  const canSubmit = Boolean(originStopId && destinationStopId && !sameEndpoint);
+  const canSubmit = Boolean(origin && destination && !sameEndpoint);
 
   return (
-    <div className="space-y-6">
-      {/* Quick-Pick Corridor Presets */}
-      <section aria-labelledby="quick-pick-heading" className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2
-            id="quick-pick-heading"
-            className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-slate-600"
+    <div className="space-y-3">
+      {/* Unified Connected From / To Input Card */}
+      <div className="relative rounded-2xl border border-slate-200/90 bg-slate-50/80 px-3 py-1 shadow-inner">
+        <div className="flex items-stretch gap-2.5">
+          {/* Vertical dotted connector track (○ -> ●) */}
+          <div
+            aria-hidden="true"
+            className="flex w-3.5 shrink-0 flex-col items-center py-4"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
-            Quick-Pick Bengaluru Corridors
-          </h2>
-          <span className="text-[12px] font-normal text-slate-500">1-tap demo</span>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {presets.map((preset) => {
-            const isActive =
-              originStopId === preset.origin_stop_id &&
-              destinationStopId === preset.destination_stop_id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => onSelectPreset(preset)}
-                className={cn(
-                  'min-h-[44px] rounded-xl border px-3 py-2 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#0F766E]',
-                  isActive
-                    ? 'border-[#0F766E] bg-teal-50/90 text-slate-900 ring-1 ring-[#0F766E]'
-                    : 'border-slate-200/80 bg-white/92 text-slate-800 shadow-sm hover:border-slate-300 hover:bg-white',
-                )}
-              >
-                <div className="flex items-center gap-1.5 text-[12px] font-semibold leading-[1.35]">
-                  <span>{preset.label}</span>
-                  {preset.tag && (
-                    <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[12px] font-semibold text-slate-600">
-                      {preset.tag}
-                    </span>
-                  )}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Main Search Card */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white/92 p-4 shadow-sm space-y-4">
-        <div className="space-y-1.5">
-          <h1 className="text-[20px] font-semibold leading-[1.2] text-slate-900">
-            Where are you heading across Bengaluru?
-          </h1>
-          <p className="text-[16px] font-normal leading-[1.5] text-slate-600">
-            Search an origin and destination stop, tap &quot;Use My Location&quot;, or
-            pick a quick-pick corridor route above to view BMTC bus and Namma Metro
-            options.
-          </p>
-        </div>
-
-        {/* GPS Location Action */}
-        <div className="space-y-2">
-          <button
-            type="button"
-            disabled={gpsStatus === 'detecting'}
-            aria-busy={gpsStatus === 'detecting'}
-            onClick={onRequestLocation}
-            className={cn(
-              'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-4 py-2 text-[16px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#0F766E]',
-              gpsStatus === 'detecting'
-                ? 'cursor-wait border-slate-200 bg-slate-100 text-slate-500'
-                : 'border-slate-200/80 bg-slate-50 text-slate-800 hover:bg-slate-100',
-            )}
-          >
-            <LocateFixed
-              className={cn(
-                'h-4 w-4 shrink-0',
-                gpsStatus === 'detecting' ? 'animate-spin text-[#0F766E]' : 'text-[#0F766E]',
-              )}
-              aria-hidden="true"
-            />
-            <span>{gpsStatus === 'detecting' ? 'Detecting GPS...' : 'Use My Location'}</span>
-          </button>
-
-          {gpsStatus === 'error' && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/90 p-3 text-[16px] font-normal leading-[1.5] text-slate-800"
-            >
-              <TriangleAlert
-                className="mt-1 h-4 w-4 shrink-0 text-[#DC2626]"
-                aria-hidden="true"
-              />
-              <span>
-                Location unavailable — enable browser location permissions or search your
-                nearest Bengaluru stop manually above.
-              </span>
-            </div>
-          )}
-
-          {gpsStatus === 'outside_corridor' && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-[#FFFBEB] p-3 text-[16px] font-normal leading-[1.5] text-slate-800"
-            >
-              <TriangleAlert
-                className="mt-1 h-4 w-4 shrink-0 text-[#DC2626]"
-                aria-hidden="true"
-              />
-              <span>
-                Outside corridor (&gt;5 km away) — showing nearest North-to-Central
-                Bengaluru anchor stops; select any stop manually to plan.
-              </span>
-            </div>
-          )}
-
-          {gpsStatus === 'ready' && gpsMessage && userLocation && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-xl border border-teal-200/80 bg-teal-50/70 p-2.5 text-[12px] font-semibold leading-[1.35] text-[#0F766E]"
-            >
-              <Navigation className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="break-words">{gpsMessage}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Origin & Destination Inputs with One-Tap Swap */}
-        <div className="space-y-3">
-          <StopAutocompleteField
-            label="Origin Stop"
-            placeholder="e.g. SVIT Gate, Yelahanka, Hebbal..."
-            stops={stops}
-            selectedStopId={originStopId}
-            excludedStopId={destinationStopId}
-            inputRef={originInputRef}
-            onSelectStop={onSelectOrigin}
-          />
-
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={onSwap}
-              aria-label="Swap origin and destination"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 px-3 text-[12px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
-            >
-              <ArrowUpDown className="h-4 w-4" aria-hidden="true" />
-              <span>Swap</span>
-            </button>
+            <span className="h-2.5 w-2.5 rounded-full border-2 border-emerald-600 bg-white" />
+            <span className="my-1 w-px flex-1 border-l border-dashed border-slate-300" />
+            <span className="h-2.5 w-2.5 rounded-full bg-slate-900" />
           </div>
 
-          <StopAutocompleteField
-            label="Destination Stop"
-            placeholder="e.g. Majestic, MG Road, Indiranagar..."
-            stops={stops}
-            selectedStopId={destinationStopId}
-            excludedStopId={originStopId}
-            onSelectStop={onSelectDestination}
-          />
-        </div>
-
-        {sameEndpoint && (
-          <p
-            role="alert"
-            className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50/90 px-3 py-2 text-[12px] font-semibold text-[#DC2626]"
-          >
-            <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Origin and destination must be different stops.</span>
-          </p>
-        )}
-
-        {/* 3-Way Priority Filter */}
-        <div className="space-y-2">
-          <span className="block text-[12px] font-semibold uppercase tracking-wide text-slate-600">
-            Route Priority
-          </span>
-          <div
-            role="radiogroup"
-            aria-label="Route priority filter"
-            className="grid grid-cols-3 gap-2"
-          >
-            {FILTER_OPTIONS.map((item) => {
-              const active = filter === item.value;
-              return (
+          {/* Dual Inputs */}
+          <div className="min-w-0 flex-1 divide-y divide-slate-200/80">
+            <InlinePlaceInput
+              roleLabel="Origin"
+              placeholder="From stop, school, office, landmark..."
+              localStops={stops}
+              selected={origin}
+              excludedStopId={destination?.stopId}
+              inputRef={originInputRef}
+              onPickOnMap={onRequestMapPick ? () => onRequestMapPick('origin') : undefined}
+              onSelectEndpoint={onSelectOrigin}
+              trailingAction={
                 <button
-                  key={item.value}
                   type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onChangeFilter(item.value)}
+                  disabled={gpsStatus === 'detecting'}
+                  aria-busy={gpsStatus === 'detecting'}
+                  onClick={onRequestLocation}
+                  title="Use current GPS location"
+                  aria-label="Use current GPS location"
                   className={cn(
-                    'flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-all focus-visible:outline-2 focus-visible:outline-[#0F766E]',
-                    active
-                      ? 'border-[#0F766E] bg-teal-50/90 text-[#0F766E] ring-1 ring-[#0F766E]'
-                      : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50',
+                    'flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-slate-900',
+                    gpsStatus === 'detecting'
+                      ? 'cursor-wait text-blue-600'
+                      : userLocation && gpsStatus === 'ready'
+                        ? 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                        : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900',
                   )}
                 >
-                  <span className="text-[12px] font-semibold leading-[1.35]">
-                    {item.label}
-                  </span>
+                  <LocateFixed
+                    className={cn(
+                      'h-4 w-4',
+                      gpsStatus === 'detecting' && 'animate-spin',
+                    )}
+                    aria-hidden="true"
+                  />
                 </button>
-              );
-            })}
+              }
+            />
+
+            <InlinePlaceInput
+              roleLabel="Destination"
+              placeholder="Where to? (school, office, mall, stop)"
+              localStops={stops}
+              selected={destination}
+              excludedStopId={origin?.stopId}
+              inputRef={destinationInputRef}
+              onPickOnMap={onRequestMapPick ? () => onRequestMapPick('destination') : undefined}
+              onSelectEndpoint={onSelectDestination}
+            />
           </div>
         </div>
 
-        {/* Primary CTA */}
+        {/* Circular Swap Button */}
         <button
           type="button"
-          disabled={!canSubmit}
-          onClick={onSubmitSearch}
-          className={cn(
-            'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-[16px] font-semibold text-white shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-[#0F766E]',
-            canSubmit
-              ? 'bg-[#0F766E] hover:bg-[#0d655e]'
-              : 'cursor-not-allowed bg-slate-300 text-slate-500',
-          )}
+          onClick={onSwap}
+          aria-label="Swap origin and destination"
+          title="Swap origin and destination"
+          className="absolute top-1/2 right-2.5 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm transition-all hover:scale-105 hover:border-slate-300 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-slate-900"
         >
-          <span>Find Transit Routes</span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
-      </section>
+      </div>
+
+      {/* Slim Horizontal Quick-Destination Chips */}
+      <div
+        aria-label="Popular destinations"
+        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {QUICK_DESTINATIONS.map((chip) => {
+          const matchedStop = stops.find((s) => s.id === chip.stopId);
+          const isSelected = destination?.stopId === chip.stopId;
+          return (
+            <button
+              key={chip.stopId}
+              type="button"
+              onClick={() => {
+                onSelectDestination({
+                  label: matchedStop?.name ?? chip.label,
+                  subtitle: matchedStop?.area ?? 'Bengaluru',
+                  stopId: chip.stopId,
+                  point: matchedStop
+                    ? { lat: matchedStop.lat, lng: matchedStop.lng }
+                    : chip.fallbackLatLng,
+                });
+                if (!origin) {
+                  originInputRef.current?.focus();
+                }
+              }}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                isSelected
+                  ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                  : 'border-slate-200/80 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+              )}
+            >
+              <MapPin className="h-3 w-3 opacity-70" aria-hidden="true" />
+              <span>{chip.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Recent Trips History Chips */}
+      {variant === 'hero' && recentTrips.length > 0 && onSelectRecentTrip && (
+        <div
+          aria-label="Recent trips"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <History className="h-3 w-3" aria-hidden="true" />
+            Recent
+          </span>
+          {recentTrips.map((trip) => (
+            <button
+              key={trip.id}
+              type="button"
+              onClick={() => onSelectRecentTrip(trip)}
+              className="inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50/90 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-950"
+            >
+              <span className="truncate">{trip.origin.label.split('(')[0].trim()}</span>
+              <span className="text-slate-400">→</span>
+              <span className="truncate">{trip.destination.label.split('(')[0].trim()}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Hero Stage Departure Time + Route Preference + Search CTA */}
+      {variant === 'hero' && (
+        <div className="space-y-3 pt-1">
+          {onChangeDepartureTime && (
+            <div
+              aria-label="Departure time"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Clock className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                <span>Departure time</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={departureTime === null}
+                  onClick={() => onChangeDepartureTime(null)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors',
+                    departureTime === null
+                      ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+                  )}
+                >
+                  Now (IST)
+                </button>
+
+                <input
+                  type="time"
+                  aria-label="Choose departure time"
+                  value={departureTime ?? ''}
+                  onChange={(e) =>
+                    onChangeDepartureTime(e.target.value ? e.target.value : null)
+                  }
+                  className={cn(
+                    'h-7 rounded-lg border px-2 text-xs font-semibold tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-slate-900',
+                    departureTime !== null
+                      ? 'border-slate-900 bg-white text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300',
+                  )}
+                />
+              </div>
+            </div>
+          )}
+
+          {onChangeFilter && (
+            <div
+              role="tablist"
+              aria-label="Route preference"
+              className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
+            >
+              {HERO_FILTER_OPTIONS.map((item) => {
+                const active = filter === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onChangeFilter(item.value)}
+                    className={cn(
+                      'rounded-lg px-2 py-2 text-xs font-semibold tracking-tight transition-all',
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {onSubmitSearch && (
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={onSubmitSearch}
+              className={cn(
+                'flex h-12 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold tracking-tight transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                canSubmit
+                  ? 'bg-slate-900 text-white shadow-md hover:bg-slate-800 active:scale-[0.99]'
+                  : 'cursor-not-allowed bg-slate-200 text-slate-400',
+              )}
+            >
+              <span>Find Best Routes</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Non-blocking GPS / Endpoint Notices */}
+      {sameEndpoint && (
+        <p
+          role="alert"
+          className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-1.5 text-xs font-medium text-rose-700"
+        >
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Choose a different destination.</span>
+        </p>
+      )}
+
+      {gpsStatus === 'error' && (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-800"
+        >
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Location unavailable — type any Bengaluru address, school, or stop above.</span>
+        </p>
+      )}
+
+      {gpsStatus === 'outside_corridor' && (
+        <p
+          role="status"
+          className="flex items-center gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-[11px] font-medium text-amber-800"
+        >
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Outside Bengaluru (&gt;5 km) — matched to nearest Bengaluru stop.</span>
+        </p>
+      )}
+
+      {gpsStatus === 'ready' && gpsMessage && userLocation && (
+        <p className="truncate px-1 text-[11px] font-medium text-emerald-700">
+          {gpsMessage}
+        </p>
+      )}
     </div>
   );
 }

@@ -3,70 +3,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
-  CircleMarker,
   MapContainer,
   Marker,
   Polyline,
-  Popup,
   TileLayer,
+  Tooltip,
+  ZoomControl,
   useMap,
+  useMapEvents,
 } from 'react-leaflet';
-import {
-  Accessibility,
-  Armchair,
-  Lightbulb,
-  LocateFixed,
-  TrainFront,
-  Umbrella,
-  WifiOff,
-} from 'lucide-react';
+import { LocateFixed, WifiOff } from 'lucide-react';
 import type { JourneyLeg, LatLngPoint, Stop } from '@/types/transit';
 import type { TransitMapProps } from './TransitMap';
 
-const CORRIDOR_CENTER: [number, number] = [13.045, 77.59];
-const CORRIDOR_ZOOM = 12;
+const BENGALURU_CENTER: [number, number] = [12.9716, 77.5946];
+const BENGALURU_ZOOM = 12;
+const BENGALURU_MIN_LAT = 12.68;
+const BENGALURU_MAX_LAT = 13.34;
+const BENGALURU_MIN_LNG = 77.32;
+const BENGALURU_MAX_LNG = 77.88;
+const BENGALURU_BOUNDS: L.LatLngBoundsExpression = [
+  [BENGALURU_MIN_LAT, BENGALURU_MIN_LNG],
+  [BENGALURU_MAX_LAT, BENGALURU_MAX_LNG],
+];
 
-/**
- * Static Leaflet divIcon factories (strictly static markup — zero interpolated stop or user text).
- */
-function createOriginIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'bg-transparent border-0',
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
-    html: '<div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;"><span style="width:22px;height:22px;border-radius:9999px;background:#0F766E;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:7px;height:7px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
-  });
-}
-
-function createDestinationIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'bg-transparent border-0',
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
-    popupAnchor: [0, -14],
-    html: '<div style="width:28px;height:28px;display:flex;align-items:center;justify-content:center;"><span style="width:22px;height:22px;border-radius:6px;background:#0F172A;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:7px;height:7px;border-radius:2px;background:#FFFFFF;"></span></span></div>',
-  });
-}
-
-function createTransferHubIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'bg-transparent border-0',
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    popupAnchor: [0, -13],
-    html: '<div style="width:26px;height:26px;display:flex;align-items:center;justify-content:center;"><span style="width:20px;height:20px;border-radius:9999px;background:#FFFFFF;border:3px solid #2563EB;box-shadow:0 2px 6px rgba(37,99,235,0.3);display:flex;align-items:center;justify-content:center;"><span style="width:7px;height:7px;border-radius:9999px;background:#2563EB;"></span></span></div>',
-  });
-}
-
-function createUserGpsIcon(): L.DivIcon {
-  return L.divIcon({
-    className: 'bg-transparent border-0',
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-    popupAnchor: [0, -16],
-    html: '<div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="animate-ping" style="position:absolute;width:24px;height:24px;border-radius:9999px;background:rgba(14,165,233,0.4);"></span><span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#0EA5E9;border:3px solid #FFFFFF;box-shadow:0 1px 6px rgba(14,165,233,0.45);"></span></div>',
-  });
+function isInsideBengaluru(point: LatLngPoint | null | undefined): point is LatLngPoint {
+  return (
+    !!point &&
+    Number.isFinite(point.lat) &&
+    Number.isFinite(point.lng) &&
+    point.lat >= BENGALURU_MIN_LAT &&
+    point.lat <= BENGALURU_MAX_LAT &&
+    point.lng >= BENGALURU_MIN_LNG &&
+    point.lng <= BENGALURU_MAX_LNG
+  );
 }
 
 function isValidCoordinate(point: LatLngPoint | null | undefined): point is LatLngPoint {
@@ -79,9 +49,68 @@ function isValidCoordinate(point: LatLngPoint | null | undefined): point is LatL
   );
 }
 
+function getShortStopName(name: string): string {
+  return name.split('(')[0].trim();
+}
+
+function createJourneyStopIcon(colorHex: string): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [14, 14],
+    iconAnchor: [7, 7],
+    html: `<div class="transit-stop-pin" style="width:14px;height:14px;display:flex;align-items:center;justify-content:center;"><span style="width:10px;height:10px;border-radius:9999px;background:#FFFFFF;border:2.5px solid ${colorHex};box-shadow:0 1px 4px rgba(15,23,42,0.28);"></span></div>`,
+  });
+}
+
+function createInspectedIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    html: '<div class="transit-stop-pin" style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;"><span class="animate-ping" style="position:absolute;width:24px;height:24px;border-radius:9999px;background:rgba(15,118,110,0.28);"></span><span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#0F766E;border:2.5px solid #FFFFFF;box-shadow:0 2px 8px rgba(15,23,42,0.28);"></span></div>',
+  });
+}
+
+function createOriginIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: '<div style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;"><span style="width:18px;height:18px;border-radius:9999px;background:#10B981;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
+  });
+}
+
+function createDestinationIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: '<div style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;"><span style="width:18px;height:18px;border-radius:9999px;background:#0F172A;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.32);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
+  });
+}
+
+function createTransferHubIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    html: '<div style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;"><span style="width:16px;height:16px;border-radius:9999px;background:#FFFFFF;border:3px solid #0F172A;box-shadow:0 2px 8px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#0F172A;"></span></span></div>',
+  });
+}
+
+function createUserGpsIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'bg-transparent border-0',
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+    html: '<div style="position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center;"><span class="animate-ping" style="position:absolute;width:26px;height:26px;border-radius:9999px;background:rgba(37,99,235,0.34);"></span><span style="position:relative;width:14px;height:14px;border-radius:9999px;background:#2563EB;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(37,99,235,0.45);"></span></div>',
+  });
+}
+
 function getLegStrokeStyle(leg: JourneyLeg): {
   color: string;
   dashArray?: string;
+  casingDashArray?: string;
 } {
   switch (leg.mode) {
     case 'bus':
@@ -94,12 +123,26 @@ function getLegStrokeStyle(leg: JourneyLeg): {
       ) {
         return { color: '#7C3AED' };
       }
+      if (
+        leg.serviceTier === 'metro_yellow' ||
+        leg.routeId?.includes('yellow') ||
+        leg.colorHex?.toUpperCase() === '#CA8A04'
+      ) {
+        return { color: '#CA8A04' };
+      }
+      if (
+        leg.serviceTier === 'metro_pink' ||
+        leg.routeId?.includes('pink') ||
+        leg.colorHex?.toUpperCase() === '#DB2777'
+      ) {
+        return { color: '#DB2777' };
+      }
       return { color: '#16A34A' };
     }
-    case 'walk':
-      return { color: '#64748B', dashArray: '6 6' };
     case 'connector':
-      return { color: '#D97706', dashArray: '3 6' };
+      return { color: '#F97316', dashArray: '8 8' };
+    case 'walk':
+      return { color: '#64748B', dashArray: '2 7', casingDashArray: '2 7' };
     default:
       return { color: leg.colorHex || '#2563EB' };
   }
@@ -123,21 +166,63 @@ function buildLegPositions(leg: JourneyLeg): [number, number][] {
   return deduped;
 }
 
+function getResponsiveFitPadding(): {
+  paddingTopLeft: [number, number];
+  paddingBottomRight: [number, number];
+} {
+  if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+    return {
+      paddingTopLeft: [448, 56],
+      paddingBottomRight: [72, 56],
+    };
+  }
+  const bottomPad =
+    typeof window !== 'undefined'
+      ? Math.min(420, Math.round(window.innerHeight * 0.48))
+      : 340;
+  return {
+    paddingTopLeft: [36, 48],
+    paddingBottomRight: [36, bottomPad],
+  };
+}
+
+function MapClickPicker({
+  enabled,
+  onPick,
+}: {
+  enabled: boolean;
+  onPick?: (point: LatLngPoint) => void;
+}) {
+  useMapEvents({
+    click(e) {
+      if (enabled && onPick) {
+        const pt = { lat: e.latlng.lat, lng: e.latlng.lng };
+        if (isInsideBengaluru(pt)) {
+          onPick(pt);
+        }
+      }
+    },
+  });
+  return null;
+}
+
 interface MapViewportSyncProps {
-  stops: Stop[];
   selectedOption: TransitMapProps['selectedOption'];
-  originStopId: string | null;
-  destinationStopId: string | null;
+  originPoint?: LatLngPoint | null;
+  destinationPoint?: LatLngPoint | null;
+  inspectedStop: Stop | null;
+  nearbyStopsToShow: Stop[];
   userLocation: LatLngPoint | null;
   activeLegIndex?: number;
   recenterSignal: number;
 }
 
 function MapViewportSync({
-  stops,
   selectedOption,
-  originStopId,
-  destinationStopId,
+  originPoint,
+  destinationPoint,
+  inspectedStop,
+  nearbyStopsToShow,
   userLocation,
   activeLegIndex,
   recenterSignal,
@@ -145,6 +230,7 @@ function MapViewportSync({
   const map = useMap();
   const prevOptionIdRef = useRef<string | null>(null);
   const prevLegIndexRef = useRef<number | undefined>(undefined);
+  const prevInspectedRef = useRef<string | null>(null);
   const pendingFitRef = useRef(false);
 
   const collectViewportPoints = useCallback(
@@ -175,27 +261,19 @@ function MapViewportSync({
         }
       }
 
-      if (originStopId) {
-        const origin = stops.find((s) => s.id === originStopId);
-        if (origin && isValidCoordinate(origin)) {
-          points.push({ lat: origin.lat, lng: origin.lng });
+      if (isValidCoordinate(originPoint)) points.push(originPoint);
+      if (isValidCoordinate(destinationPoint)) points.push(destinationPoint);
+
+      if (points.length === 0 && nearbyStopsToShow.length > 0) {
+        for (const s of nearbyStopsToShow) {
+          if (isValidCoordinate(s)) points.push({ lat: s.lat, lng: s.lng });
         }
       }
 
-      if (destinationStopId) {
-        const dest = stops.find((s) => s.id === destinationStopId);
-        if (dest && isValidCoordinate(dest)) {
-          points.push({ lat: dest.lat, lng: dest.lng });
-        }
-      }
-
-      if (isValidCoordinate(userLocation)) {
-        points.push(userLocation);
-      }
-
+      if (isInsideBengaluru(userLocation)) points.push(userLocation);
       return points;
     },
-    [stops, selectedOption, originStopId, destinationStopId, userLocation],
+    [selectedOption, originPoint, destinationPoint, nearbyStopsToShow, userLocation],
   );
 
   const applyFit = useCallback(
@@ -209,7 +287,7 @@ function MapViewportSync({
 
       const points = collectViewportPoints(legIndexOverride);
       if (points.length === 0) {
-        map.setView(CORRIDOR_CENTER, CORRIDOR_ZOOM, { animate: true });
+        map.setView(BENGALURU_CENTER, BENGALURU_ZOOM, { animate: true });
         return;
       }
 
@@ -220,7 +298,13 @@ function MapViewportSync({
 
       const bounds = L.latLngBounds(points.map((pt) => [pt.lat, pt.lng] as [number, number]));
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [44, 44], maxZoom: 15, animate: true });
+        const { paddingTopLeft, paddingBottomRight } = getResponsiveFitPadding();
+        map.fitBounds(bounds, {
+          paddingTopLeft,
+          paddingBottomRight,
+          maxZoom: 15,
+          animate: true,
+        });
       }
     },
     [map, collectViewportPoints],
@@ -257,6 +341,17 @@ function MapViewportSync({
   }, [map, applyFit]);
 
   useEffect(() => {
+    if (inspectedStop && inspectedStop.id !== prevInspectedRef.current) {
+      prevInspectedRef.current = inspectedStop.id;
+      if (isValidCoordinate(inspectedStop)) {
+        map.panTo([inspectedStop.lat, inspectedStop.lng], { animate: true });
+        return;
+      }
+    }
+    prevInspectedRef.current = inspectedStop?.id ?? null;
+  }, [inspectedStop, map]);
+
+  useEffect(() => {
     const currentOptionId = selectedOption?.id ?? null;
     const sameOption =
       currentOptionId !== null && currentOptionId === prevOptionIdRef.current;
@@ -276,8 +371,9 @@ function MapViewportSync({
     applyFit();
   }, [
     selectedOption,
-    originStopId,
-    destinationStopId,
+    originPoint,
+    destinationPoint,
+    nearbyStopsToShow,
     userLocation,
     activeLegIndex,
     recenterSignal,
@@ -287,196 +383,298 @@ function MapViewportSync({
   return null;
 }
 
-interface StopPopupContentProps {
-  stop: Stop;
-  roleLabel: string | null;
-  onSelectStop?: (stopId: string) => void;
-}
-
-function StopPopupContent({ stop, roleLabel, onSelectStop }: StopPopupContentProps) {
-  const facilities = [
-    {
-      key: 'shelter',
-      label: 'Shelter',
-      available: stop.has_shelter,
-      ariaLabel: stop.has_shelter ? 'Covered bus shelter available' : 'No bus shelter reported',
-      Icon: Umbrella,
-    },
-    {
-      key: 'seating',
-      label: 'Seating',
-      available: stop.has_seating,
-      ariaLabel: stop.has_seating ? 'Seating available' : 'No seating reported',
-      Icon: Armchair,
-    },
-    {
-      key: 'lighting',
-      label: 'Lighting',
-      available: stop.has_lighting,
-      ariaLabel: stop.has_lighting ? 'Street lighting available' : 'No lighting reported',
-      Icon: Lightbulb,
-    },
-    {
-      key: 'metro',
-      label: 'Metro Interchange',
-      available: stop.is_metro_interchange,
-      ariaLabel: stop.is_metro_interchange
-        ? 'Namma Metro interchange available'
-        : 'Not a Metro interchange',
-      Icon: TrainFront,
-    },
-    {
-      key: 'wheelchair',
-      label: 'Wheelchair Access',
-      available: stop.is_wheelchair_accessible,
-      ariaLabel: stop.is_wheelchair_accessible
-        ? 'Wheelchair accessible'
-        : 'No wheelchair access reported',
-      Icon: Accessibility,
-    },
-  ];
-
-  return (
-    <div className="max-w-[240px] space-y-2.5 break-words text-sm text-slate-800">
-      <div className="space-y-0.5">
-        {roleLabel && (
-          <span className="inline-block rounded-full bg-[#0F766E]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F766E]">
-            {roleLabel}
-          </span>
-        )}
-        <h3 className="text-sm font-semibold leading-snug text-slate-900">{stop.name}</h3>
-        <p className="text-xs font-medium text-slate-500">{stop.area}</p>
-      </div>
-
-      <p className="text-xs leading-relaxed text-slate-700">{stop.landmark}</p>
-
-      <div className="grid grid-cols-2 gap-1.5" aria-label="Stop facilities">
-        {facilities.map(({ key, label, available, ariaLabel, Icon }) => (
-          <span
-            key={key}
-            aria-label={ariaLabel}
-            className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-semibold leading-tight ${
-              available
-                ? 'border-slate-200 bg-slate-50 text-slate-800'
-                : 'border-slate-100 bg-slate-50/50 text-slate-400 opacity-50'
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{label}</span>
-          </span>
-        ))}
-      </div>
-
-      {onSelectStop && (
-        <button
-          type="button"
-          onClick={() => onSelectStop(stop.id)}
-          className="min-h-[44px] w-full rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0D655E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-        >
-          Select Stop
-        </button>
-      )}
-    </div>
-  );
-}
-
 export default function TransitMapInner({
-  stops,
   selectedOption,
   originStopId,
   destinationStopId,
+  originPoint,
+  destinationPoint,
+  originLabel,
+  destinationLabel,
+  inspectedStop,
+  nearbyStopsToShow = [],
   userLocation,
   activeLegIndex,
   onSelectStop,
+  pickMode,
+  onPickCoordinate,
 }: TransitMapProps) {
   const [tileError, setTileError] = useState(false);
   const [recenterSignal, setRecenterSignal] = useState(0);
+  const [snappedByKey, setSnappedByKey] = useState<
+    Record<string, [number, number][]>
+  >({});
+  const snappedCacheRef = useRef<Map<string, [number, number][]>>(new Map());
 
-  const originIcon = useMemo(() => createOriginIcon(), []);
-  const destinationIcon = useMemo(() => createDestinationIcon(), []);
-  const transferHubIcon = useMemo(() => createTransferHubIcon(), []);
-  const userGpsIcon = useMemo(() => createUserGpsIcon(), []);
+  useEffect(() => {
+    if (!selectedOption || selectedOption.legs.length === 0) return;
+    let cancelled = false;
 
-  const activeTransferStopIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!selectedOption || selectedOption.legs.length <= 1) return ids;
+    const pendingLegs = selectedOption.legs
+      .map((leg, index) => ({
+        key: `${selectedOption.id}-leg-${index}`,
+        mode: leg.mode,
+        hasPresetPath: Boolean(leg.pathCoords && leg.pathCoords.length >= 2),
+        points: [
+          leg.fromLatLng,
+          ...leg.intermediateStops.map((stop) => ({
+            lat: stop.lat,
+            lng: stop.lng,
+          })),
+          leg.toLatLng,
+        ].filter((pt) => isValidCoordinate(pt)),
+      }))
+      .filter(
+        (item) =>
+          !item.hasPresetPath &&
+          item.mode !== 'metro' &&
+          item.points.length >= 2 &&
+          !snappedCacheRef.current.has(item.key),
+      );
 
-    for (let i = 0; i < selectedOption.legs.length - 1; i += 1) {
-      const currentLeg = selectedOption.legs[i];
-      const nextLeg = selectedOption.legs[i + 1];
-      if (currentLeg.toStopId) ids.add(currentLeg.toStopId);
-      if (nextLeg.fromStopId) ids.add(nextLeg.fromStopId);
-    }
+    if (pendingLegs.length === 0) return;
 
-    if (originStopId) ids.delete(originStopId);
-    if (destinationStopId) ids.delete(destinationStopId);
-    return ids;
-  }, [selectedOption, originStopId, destinationStopId]);
+    fetch('/api/road-path', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ legs: pendingLegs }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          payload: {
+            paths?: Array<{ key: string; coordinates: [number, number][] }>;
+          } | null,
+        ) => {
+          if (cancelled || !payload?.paths) return;
+          const updates: Record<string, [number, number][]> = {};
+          for (const item of payload.paths) {
+            if (Array.isArray(item.coordinates) && item.coordinates.length >= 2) {
+              snappedCacheRef.current.set(item.key, item.coordinates);
+              updates[item.key] = item.coordinates;
+            }
+          }
+          if (Object.keys(updates).length > 0) {
+            setSnappedByKey((prev) => ({ ...prev, ...updates }));
+          }
+        },
+      )
+      .catch(() => {});
 
-  const activeIntermediateStopIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!selectedOption) return ids;
-    for (const leg of selectedOption.legs) {
-      for (const s of leg.intermediateStops) {
-        ids.add(s.id);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOption]);
+
+  const icons = useMemo(
+    () => ({
+      origin: createOriginIcon(),
+      destination: createDestinationIcon(),
+      transfer: createTransferHubIcon(),
+      userGps: createUserGpsIcon(),
+      inspected: createInspectedIcon(),
+      dotBus: createJourneyStopIcon('#2563EB'),
+      dotGreen: createJourneyStopIcon('#16A34A'),
+      dotPurple: createJourneyStopIcon('#7C3AED'),
+      dotYellow: createJourneyStopIcon('#CA8A04'),
+      dotPink: createJourneyStopIcon('#DB2777'),
+      dotNearby: createJourneyStopIcon('#0F766E'),
+    }),
+    [],
+  );
+
+  // Extract ONLY stops/stations lying along the selected journey (and optional nearby stops if Nearby is open)
+  const journeyNodes = useMemo(() => {
+    const nodes: Array<{
+      stop: Stop;
+      role: 'transfer' | 'intermediate' | 'nearby';
+      colorKey: 'dotBus' | 'dotGreen' | 'dotPurple' | 'dotYellow' | 'dotPink' | 'dotNearby';
+    }> = [];
+    const seen = new Set<string>();
+
+    if (originStopId) seen.add(originStopId);
+    if (destinationStopId) seen.add(destinationStopId);
+
+    if (selectedOption) {
+      for (let i = 0; i < selectedOption.legs.length; i += 1) {
+        const leg = selectedOption.legs[i];
+        const stroke = getLegStrokeStyle(leg);
+        const colorKey =
+          stroke.color === '#16A34A'
+            ? 'dotGreen'
+            : stroke.color === '#7C3AED'
+              ? 'dotPurple'
+              : stroke.color === '#CA8A04'
+                ? 'dotYellow'
+                : stroke.color === '#DB2777'
+                  ? 'dotPink'
+                  : 'dotBus';
+
+        // Transfer / boarding / alighting stops lying on the journey
+        if (leg.fromStopId && !seen.has(leg.fromStopId)) {
+          seen.add(leg.fromStopId);
+          nodes.push({
+            stop: {
+              id: leg.fromStopId,
+              name: leg.fromName,
+              area: '',
+              lat: leg.fromLatLng.lat,
+              lng: leg.fromLatLng.lng,
+              landmark: leg.landmarkCue ?? '',
+              aliases: [],
+              is_interchange: true,
+              has_shelter: true,
+              has_seating: false,
+              has_lighting: true,
+              is_metro_interchange: leg.mode === 'metro',
+              is_wheelchair_accessible: false,
+            },
+            role: 'transfer',
+            colorKey,
+          });
+        }
+
+        for (const st of leg.intermediateStops) {
+          if (seen.has(st.id)) continue;
+          seen.add(st.id);
+          nodes.push({ stop: st, role: 'intermediate', colorKey });
+        }
+
+        if (leg.toStopId && !seen.has(leg.toStopId)) {
+          seen.add(leg.toStopId);
+          nodes.push({
+            stop: {
+              id: leg.toStopId,
+              name: leg.toName,
+              area: '',
+              lat: leg.toLatLng.lat,
+              lng: leg.toLatLng.lng,
+              landmark: leg.landmarkCue ?? '',
+              aliases: [],
+              is_interchange: i < selectedOption.legs.length - 1,
+              has_shelter: true,
+              has_seating: false,
+              has_lighting: true,
+              is_metro_interchange: leg.mode === 'metro',
+              is_wheelchair_accessible: false,
+            },
+            role: i < selectedOption.legs.length - 1 ? 'transfer' : 'intermediate',
+            colorKey,
+          });
+        }
       }
     }
-    return ids;
-  }, [selectedOption]);
+
+    for (const st of nearbyStopsToShow) {
+      if (seen.has(st.id)) continue;
+      seen.add(st.id);
+      nodes.push({ stop: st, role: 'nearby', colorKey: 'dotNearby' });
+    }
+
+    return nodes;
+  }, [selectedOption, originStopId, destinationStopId, nearbyStopsToShow]);
+
+  const effectiveOriginCoords = useMemo<LatLngPoint | null>(() => {
+    if (isValidCoordinate(originPoint)) return originPoint;
+    const firstLeg = selectedOption?.legs[0];
+    if (firstLeg && isValidCoordinate(firstLeg.fromLatLng)) return firstLeg.fromLatLng;
+    return null;
+  }, [originPoint, selectedOption]);
+
+  const effectiveDestCoords = useMemo<LatLngPoint | null>(() => {
+    if (isValidCoordinate(destinationPoint)) return destinationPoint;
+    const lastLeg = selectedOption?.legs[selectedOption.legs.length - 1];
+    if (lastLeg && isValidCoordinate(lastLeg.toLatLng)) return lastLeg.toLatLng;
+    return null;
+  }, [destinationPoint, selectedOption]);
 
   const legPolylines = useMemo(() => {
     if (!selectedOption) return [];
+    const hasFocusedLeg = typeof activeLegIndex === 'number';
     return selectedOption.legs
       .map((leg, index) => {
-        const positions = buildLegPositions(leg);
+        const legKey = `${selectedOption.id}-leg-${index}`;
+        const positions =
+          leg.pathCoords && leg.pathCoords.length >= 2
+            ? leg.pathCoords
+            : snappedByKey[legKey] ?? buildLegPositions(leg);
         const stroke = getLegStrokeStyle(leg);
-        const isActive =
-          typeof activeLegIndex === 'number' ? activeLegIndex === index : true;
-        const hasFocusedLeg = typeof activeLegIndex === 'number';
+        const isActive = hasFocusedLeg ? activeLegIndex === index : true;
         return {
-          key: `${selectedOption.id}-leg-${index}`,
+          key: legKey,
           leg,
           index,
           positions,
           color: stroke.color,
           dashArray: stroke.dashArray,
-          weight: hasFocusedLeg && isActive ? 6 : 4,
-          opacity: hasFocusedLeg ? (isActive ? 0.95 : 0.65) : 0.85,
+          casingDashArray: stroke.casingDashArray,
+          weight: hasFocusedLeg && isActive ? 6 : 4.5,
+          opacity: hasFocusedLeg ? (isActive ? 0.98 : 0.42) : 0.94,
+          casingOpacity: hasFocusedLeg ? (isActive ? 0.95 : 0.5) : 0.92,
         };
       })
       .filter((item) => item.positions.length >= 2);
-  }, [selectedOption, activeLegIndex]);
+  }, [selectedOption, activeLegIndex, snappedByKey]);
 
   return (
     <div
-      className="relative h-full min-h-[360px] w-full bg-[#F1F5F9]"
+      className={`relative h-full w-full bg-[#F1F5F9] ${pickMode ? 'cursor-crosshair' : ''}`}
       role="region"
-      aria-label="Bengaluru transit corridor map"
+      aria-label="Bengaluru live route view"
     >
       <MapContainer
-        center={CORRIDOR_CENTER}
-        zoom={CORRIDOR_ZOOM}
+        center={BENGALURU_CENTER}
+        zoom={BENGALURU_ZOOM}
+        minZoom={10}
+        maxZoom={18}
+        maxBounds={BENGALURU_BOUNDS}
+        maxBoundsViscosity={1.0}
+        zoomControl={false}
         className="h-full w-full bg-[#F1F5F9]"
       >
         <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="&copy; OpenStreetMap contributors"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           eventHandlers={{
             tileerror: () => setTileError(true),
             tileload: () => setTileError(false),
           }}
         />
 
+        <ZoomControl position="bottomright" />
+        <MapClickPicker enabled={Boolean(pickMode)} onPick={onPickCoordinate} />
+
         <MapViewportSync
-          stops={stops}
           selectedOption={selectedOption}
-          originStopId={originStopId}
-          destinationStopId={destinationStopId}
+          originPoint={effectiveOriginCoords}
+          destinationPoint={effectiveDestCoords}
+          inspectedStop={inspectedStop}
+          nearbyStopsToShow={nearbyStopsToShow}
           userLocation={userLocation}
           activeLegIndex={activeLegIndex}
           recenterSignal={recenterSignal}
         />
 
+        {/* White casing underneath each leg polyline */}
+        {legPolylines.map((item) => (
+          <Polyline
+            key={`${item.key}-casing`}
+            positions={item.positions}
+            pathOptions={{
+              color: '#FFFFFF',
+              weight: item.weight + 4,
+              opacity: item.casingOpacity,
+              dashArray: item.casingDashArray,
+              lineCap: 'round',
+              lineJoin: 'round',
+            }}
+          />
+        ))}
+
+        {/* Mode-colored route polylines */}
         {legPolylines.map((item) => (
           <Polyline
             key={item.key}
@@ -492,193 +690,122 @@ export default function TransitMapInner({
           />
         ))}
 
-        {stops.map((stop) => {
-          const isOrigin = stop.id === originStopId;
-          const isDestination = stop.id === destinationStopId;
-          const isActiveTransfer = activeTransferStopIds.has(stop.id);
-          const isOnActiveRoute = activeIntermediateStopIds.has(stop.id);
-
-          if (isOrigin) {
-            return (
-              <Marker
-                key={`origin-${stop.id}`}
-                position={[stop.lat, stop.lng]}
-                icon={originIcon}
-                zIndexOffset={600}
-              >
-                <Popup maxWidth={260}>
-                  <StopPopupContent
-                    stop={stop}
-                    roleLabel="Origin Stop"
-                    onSelectStop={onSelectStop}
-                  />
-                </Popup>
-              </Marker>
-            );
-          }
-
-          if (isDestination) {
-            return (
-              <Marker
-                key={`dest-${stop.id}`}
-                position={[stop.lat, stop.lng]}
-                icon={destinationIcon}
-                zIndexOffset={600}
-              >
-                <Popup maxWidth={260}>
-                  <StopPopupContent
-                    stop={stop}
-                    roleLabel="Destination Stop"
-                    onSelectStop={onSelectStop}
-                  />
-                </Popup>
-              </Marker>
-            );
-          }
-
-          if (isActiveTransfer) {
-            return (
-              <Marker
-                key={`transfer-${stop.id}`}
-                position={[stop.lat, stop.lng]}
-                icon={transferHubIcon}
-                zIndexOffset={500}
-              >
-                <Popup maxWidth={260}>
-                  <StopPopupContent
-                    stop={stop}
-                    roleLabel="Transfer Hub"
-                    onSelectStop={onSelectStop}
-                  />
-                </Popup>
-              </Marker>
-            );
-          }
+        {/* Only stops/stations lying along the active journey (or requested Nearby view) */}
+        {journeyNodes.map(({ stop, role, colorKey }) => {
+          const isInspected = inspectedStop?.id === stop.id;
+          const icon = isInspected
+            ? icons.inspected
+            : role === 'transfer'
+              ? icons.transfer
+              : icons[colorKey];
 
           return (
-            <CircleMarker
-              key={`stop-${stop.id}`}
-              center={[stop.lat, stop.lng]}
-              radius={isOnActiveRoute ? 6 : stop.is_interchange ? 6 : 5}
-              pathOptions={{
-                color: isOnActiveRoute
-                  ? '#0F766E'
-                  : stop.is_interchange
-                    ? '#2563EB'
-                    : '#475569',
-                weight: isOnActiveRoute || stop.is_interchange ? 2.5 : 2,
-                fillColor: isOnActiveRoute ? '#CCFBF1' : '#FFFFFF',
-                fillOpacity: 0.95,
-              }}
+            <Marker
+              key={`journey-node-${stop.id}`}
+              position={[stop.lat, stop.lng]}
+              icon={icon}
+              zIndexOffset={isInspected ? 720 : role === 'transfer' ? 600 : 450}
+              eventHandlers={
+                onSelectStop
+                  ? { click: () => onSelectStop(stop.id) }
+                  : undefined
+              }
             >
-              <Popup maxWidth={260}>
-                <StopPopupContent
-                  stop={stop}
-                  roleLabel={stop.is_interchange ? 'Corridor Interchange' : null}
-                  onSelectStop={onSelectStop}
-                />
-              </Popup>
-            </CircleMarker>
+              <Tooltip
+                permanent={isInspected}
+                direction="top"
+                offset={[0, -9]}
+                className="transit-pill-tooltip"
+              >
+                {role === 'transfer'
+                  ? `Transfer · ${getShortStopName(stop.name)}`
+                  : getShortStopName(stop.name)}
+              </Tooltip>
+            </Marker>
           );
         })}
 
+        {/* Origin Pin */}
+        {isValidCoordinate(effectiveOriginCoords) && (
+          <Marker
+            position={[effectiveOriginCoords.lat, effectiveOriginCoords.lng]}
+            icon={icons.origin}
+            zIndexOffset={760}
+            eventHandlers={
+              originStopId && onSelectStop
+                ? { click: () => onSelectStop(originStopId) }
+                : undefined
+            }
+          >
+            <Tooltip
+              permanent
+              direction="top"
+              offset={[0, -12]}
+              className="transit-pill-tooltip"
+            >
+              {getShortStopName(originLabel ?? 'Origin')}
+            </Tooltip>
+          </Marker>
+        )}
+
+        {/* Destination Pin */}
+        {isValidCoordinate(effectiveDestCoords) && (
+          <Marker
+            position={[effectiveDestCoords.lat, effectiveDestCoords.lng]}
+            icon={icons.destination}
+            zIndexOffset={760}
+            eventHandlers={
+              destinationStopId && onSelectStop
+                ? { click: () => onSelectStop(destinationStopId) }
+                : undefined
+            }
+          >
+            <Tooltip
+              permanent
+              direction="top"
+              offset={[0, -12]}
+              className="transit-pill-tooltip-dark"
+            >
+              {getShortStopName(destinationLabel ?? 'Destination')}
+            </Tooltip>
+          </Marker>
+        )}
+
+        {/* User pulsing blue GPS beacon */}
         {isValidCoordinate(userLocation) && (
           <Marker
             position={[userLocation.lat, userLocation.lng]}
-            icon={userGpsIcon}
-            zIndexOffset={700}
+            icon={icons.userGps}
+            zIndexOffset={800}
           >
-            <Popup maxWidth={240}>
-              <div className="max-w-[240px] break-words text-sm text-slate-800">
-                <p className="font-semibold text-slate-900">Your GPS Location</p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Used to rank nearest BMTC bus &amp; Namma Metro stops.
-                </p>
-              </div>
-            </Popup>
+            <Tooltip direction="top" offset={[0, -10]} className="transit-pill-tooltip">
+              Your location
+            </Tooltip>
           </Marker>
         )}
       </MapContainer>
 
+      {/* Sleek Recenter button */}
       <button
         type="button"
         onClick={() => setRecenterSignal((prev) => prev + 1)}
-        aria-label="Recenter map on active route or Bengaluru corridor"
-        title="Recenter map"
-        className="absolute top-3 right-3 z-[1000] flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200/80 bg-white/85 text-slate-700 shadow-sm backdrop-blur-md transition-colors hover:bg-white hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+        aria-label="Recenter view"
+        title="Recenter view"
+        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 z-[900] flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 bg-white/90 text-slate-700 shadow-[0_6px_20px_rgba(15,23,42,0.08)] backdrop-blur-xl transition-all hover:bg-white hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 lg:top-auto lg:right-[14px] lg:bottom-[120px]"
       >
-        <LocateFixed className="h-5 w-5" aria-hidden="true" />
+        <LocateFixed className="h-4 w-4" aria-hidden="true" />
       </button>
 
       {tileError && (
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-auto absolute top-3 right-16 left-14 z-[1000] flex items-start gap-2 rounded-xl border border-slate-200/80 bg-white/85 px-3 py-2 text-xs font-medium text-slate-800 shadow-sm backdrop-blur-md"
+          className="pointer-events-auto absolute top-4 right-16 z-[900] flex items-center gap-2 rounded-full border border-slate-200/80 bg-white/90 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-xl lg:right-4"
         >
-          <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" aria-hidden="true" />
-          <span className="break-words">
-            Map tiles unavailable offline — stop pins and your Co-Pilot guide remain active.
-          </span>
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+          <span>Street tiles offline</span>
         </div>
       )}
-
-      <div
-        aria-label="Map legend"
-        className="pointer-events-auto absolute bottom-5 left-3 z-[1000] max-w-[250px] rounded-xl border border-slate-200/80 bg-white/85 px-3 py-2 text-[11px] font-semibold text-slate-700 shadow-sm backdrop-blur-md sm:max-w-xs"
-      >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1 w-4 rounded-full bg-[#2563EB]" aria-hidden="true" />
-            BMTC Bus
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1 w-4 rounded-full bg-[#16A34A]" aria-hidden="true" />
-            Green Metro
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-1 w-4 rounded-full bg-[#7C3AED]" aria-hidden="true" />
-            Purple Metro
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="h-0 w-4 border-t-2 border-dashed border-[#64748B]"
-              aria-hidden="true"
-            />
-            Walk
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className="h-0 w-4 border-t-2 border-dotted border-[#D97706]"
-              aria-hidden="true"
-            />
-            Connector
-          </span>
-        </div>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-200/70 pt-1.5 text-[11px] font-semibold text-slate-600">
-          <span className="inline-flex items-center gap-1">
-            <span
-              className="h-2.5 w-2.5 rounded-full border border-white bg-[#0F766E] shadow-xs"
-              aria-hidden="true"
-            />
-            Origin
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span
-              className="h-2.5 w-2.5 rounded-sm border border-white bg-[#0F172A] shadow-xs"
-              aria-hidden="true"
-            />
-            Destination
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span
-              className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white"
-              aria-hidden="true"
-            />
-            Hub
-          </span>
-        </div>
-      </div>
     </div>
   );
 }

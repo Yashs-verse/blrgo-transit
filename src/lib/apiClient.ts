@@ -8,6 +8,7 @@ import type {
   RouteFilterMode,
   RouteStop,
   Stop,
+  StopDepartureSchedule,
   TransitNetwork,
 } from '@/types/transit';
 
@@ -31,20 +32,50 @@ export interface FetchNearbyStopsResponse {
   nearbyStops: NearbyStopResult[];
   outsideCorridor: boolean;
   nearestKm: number;
+  departureTimeLabel?: string;
+}
+
+export interface FetchStopDetailResponse {
+  stop: Stop;
+  routes: Route[];
+  upcomingDepartures?: StopDepartureSchedule[];
+  departureTimeLabel?: string;
+}
+
+export interface GeocodePlaceResult {
+  id: string;
+  kind: 'stop' | 'place';
+  category?: string;
+  label: string;
+  subtitle: string;
+  lat: number;
+  lng: number;
+  stopId?: string;
+  hasBus?: boolean;
+  hasMetro?: boolean;
+}
+
+export interface GeocodeSearchResponse {
+  results: GeocodePlaceResult[];
 }
 
 export interface FetchRoutesResponse {
   routes: HydratedRoute[];
+  totalRoutes?: number;
   hubWalkEdges: HubWalkEdge[];
   presets: CorridorPreset[];
 }
 
 export interface PlanJourneyRequest {
   originStopId?: string;
-  destinationStopId: string;
+  destinationStopId?: string;
+  originPoint?: LatLngPoint;
+  destinationPoint?: LatLngPoint;
   userLocation?: LatLngPoint;
   preference?: RouteFilterMode;
   excludeRouteIds?: string[];
+  departureTime?: string;
+  departureMins?: number;
 }
 
 export interface RerouteJourneyRequest {
@@ -52,11 +83,16 @@ export interface RerouteJourneyRequest {
   destinationStopId: string;
   missedRouteId?: string;
   preference?: RouteFilterMode;
+  departureTime?: string;
+  departureMins?: number;
 }
 
 export interface JourneyPlanResponse {
   result: JourneySearchResult;
   preference: RouteFilterMode;
+  departureMins?: number;
+  departureTimeLabel?: string;
+  dataSource?: 'google_live' | 'gtfs_schedule';
 }
 
 export interface ApiErrorPayload {
@@ -142,11 +178,69 @@ export async function fetchStops(baseUrl?: string): Promise<Stop[]> {
   return data.stops;
 }
 
+export async function fetchStopsInBounds(
+  bounds: { south: number; west: number; north: number; east: number },
+  zoom: number,
+  limit = 220,
+  baseUrl?: string,
+): Promise<Stop[]> {
+  const params = new URLSearchParams({
+    bounds: `${bounds.south.toFixed(5)},${bounds.west.toFixed(5)},${bounds.north.toFixed(5)},${bounds.east.toFixed(5)}`,
+    zoom: zoom.toFixed(1),
+    limit: String(limit),
+  });
+  const response = await fetch(
+    buildApiUrl(`/api/stops?${params.toString()}`, baseUrl),
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+  );
+  const data = await parseJsonResponse<{ stops: Stop[] }>(response);
+  return data.stops;
+}
+
+export async function fetchStopDetail(
+  stopId: string,
+  baseUrl?: string,
+  departureTime?: string,
+): Promise<FetchStopDetailResponse> {
+  const params = new URLSearchParams({ stopId });
+  if (departureTime) {
+    params.set('departureTime', departureTime);
+  }
+  const response = await fetch(
+    buildApiUrl(`/api/stops?${params.toString()}`, baseUrl),
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+  );
+  return parseJsonResponse<FetchStopDetailResponse>(response);
+}
+
+export async function searchStopsAndPlaces(
+  query: string,
+  baseUrl?: string,
+): Promise<GeocodePlaceResult[]> {
+  const params = new URLSearchParams({ q: query });
+  const response = await fetch(
+    buildApiUrl(`/api/geocode?${params.toString()}`, baseUrl),
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+  );
+  const data = await parseJsonResponse<GeocodeSearchResponse>(response);
+  return data.results;
+}
+
 export async function fetchNearbyStops(
   lat: number,
   lng: number,
   limit?: number,
   baseUrl?: string,
+  departureTime?: string,
 ): Promise<FetchNearbyStopsResponse> {
   const params = new URLSearchParams({
     lat: String(lat),
@@ -154,6 +248,9 @@ export async function fetchNearbyStops(
   });
   if (limit !== undefined) {
     params.set('limit', String(limit));
+  }
+  if (departureTime) {
+    params.set('departureTime', departureTime);
   }
 
   const response = await fetch(

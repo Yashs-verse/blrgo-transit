@@ -27,7 +27,15 @@ CREATE TABLE IF NOT EXISTS public.routes (
   name text NOT NULL,
   mode text NOT NULL CHECK (mode IN ('bus', 'metro')),
   service_tier text NOT NULL CHECK (
-    service_tier IN ('ordinary', 'vajra_ac', 'vayu_vajra', 'metro_green', 'metro_purple')
+    service_tier IN (
+      'ordinary',
+      'vajra_ac',
+      'vayu_vajra',
+      'metro_green',
+      'metro_purple',
+      'metro_yellow',
+      'metro_pink'
+    )
   ),
   headway_mins integer NOT NULL CHECK (headway_mins > 0),
   is_bidirectional boolean NOT NULL DEFAULT true,

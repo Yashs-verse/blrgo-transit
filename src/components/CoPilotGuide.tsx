@@ -3,253 +3,570 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  BellRing,
+  Bus,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  ExternalLink,
   Footprints,
   MapPin,
+  Navigation,
+  Phone,
   RefreshCw,
-  Route as RouteIcon,
+  Share2,
+  TrainFront,
 } from 'lucide-react';
+import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import type { CoPilotStep, JourneyOption } from '@/types/transit';
+import { trackMonetizationEventClient } from '@/lib/monetize';
+import { buildCommuterAppLinks } from '@/lib/rideLinks';
+import type { JourneyLeg, JourneyOption } from '@/types/transit';
 
 export interface CoPilotGuideProps {
   option: JourneyOption;
-  steps: CoPilotStep[];
   activeLegIndex: number;
-  completedStepIds: string[];
+  isRerouting: boolean;
   rerouteNotice: string | null;
-  onToggleStepComplete: (stepId: string) => void;
+  rerouteError: string | null;
   onSelectLeg: (legIndex: number) => void;
   onMissedBusReroute: (currentStopId: string, missedRouteId: string) => void;
   onBackToRoutes: () => void;
 }
 
-function getStepBadgeClasses(step: CoPilotStep): string {
-  if (step.mode === 'bus') {
-    return 'bg-[#EFF6FF] text-[#1D4ED8] border-blue-200/80';
-  }
-  if (step.mode === 'metro') {
-    if (step.colorHex.toLowerCase() === '#7c3aed') {
-      return 'bg-[#F5F3FF] text-[#6D28D9] border-purple-200/80';
+function getTrackColor(leg: JourneyLeg): string {
+  if (leg.mode === 'bus') return 'bg-blue-600';
+  if (leg.mode === 'metro') {
+    if (leg.serviceTier === 'metro_purple' || leg.colorHex.toLowerCase() === '#7c3aed') {
+      return 'bg-purple-600';
     }
-    return 'bg-[#F0FDF4] text-[#15803D] border-green-200/80';
+    if (leg.serviceTier === 'metro_yellow' || leg.colorHex.toLowerCase() === '#ca8a04') {
+      return 'bg-amber-600';
+    }
+    if (leg.serviceTier === 'metro_pink' || leg.colorHex.toLowerCase() === '#db2777') {
+      return 'bg-pink-600';
+    }
+    return 'bg-emerald-600';
   }
-  if (step.mode === 'connector') {
-    return 'bg-[#FFFBEB] text-[#B45309] border-amber-200/80';
+  if (leg.mode === 'connector') return 'bg-orange-500';
+  return 'bg-slate-400';
+}
+
+function getLegPillClasses(leg: JourneyLeg): string {
+  if (leg.mode === 'bus') return 'bg-blue-50 text-blue-700 border-blue-200/80';
+  if (leg.mode === 'metro') {
+    if (leg.serviceTier === 'metro_purple' || leg.colorHex.toLowerCase() === '#7c3aed') {
+      return 'bg-purple-50 text-purple-700 border-purple-200/80';
+    }
+    if (leg.serviceTier === 'metro_yellow' || leg.colorHex.toLowerCase() === '#ca8a04') {
+      return 'bg-amber-50 text-amber-800 border-amber-300/80';
+    }
+    if (leg.serviceTier === 'metro_pink' || leg.colorHex.toLowerCase() === '#db2777') {
+      return 'bg-pink-50 text-pink-700 border-pink-200/80';
+    }
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
   }
-  return 'bg-[#F1F5F9] text-[#334155] border-slate-200/80';
+  if (leg.mode === 'connector') return 'bg-orange-50 text-orange-700 border-orange-200/80';
+  return 'bg-slate-100 text-slate-700 border-slate-200/80';
+}
+
+function getAlightingCue(leg: JourneyLeg): string | null {
+  if (leg.mode !== 'bus' && leg.mode !== 'metro') return null;
+  if (leg.intermediateStops.length >= 2) {
+    const preStop = leg.intermediateStops[leg.intermediateStops.length - 2];
+    return `2 stops before exit: Watch for ${preStop.name}`;
+  }
+  if (leg.intermediateStops.length === 1) {
+    return `1 stop before exit: After ${leg.intermediateStops[0].name}`;
+  }
+  return `Next stop is ${leg.toName}`;
 }
 
 export function CoPilotGuide({
   option,
-  steps,
   activeLegIndex,
-  completedStepIds,
+  isRerouting,
   rerouteNotice,
-  onToggleStepComplete,
+  rerouteError,
   onSelectLeg,
   onMissedBusReroute,
   onBackToRoutes,
 }: CoPilotGuideProps) {
-  const completedSet = new Set(completedStepIds);
-  const completedCount = steps.filter((step) => completedSet.has(step.id)).length;
+  const [expandedLegs, setExpandedLegs] = useState<Record<number, boolean>>({});
+  const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
+  const [sharedCopied, setSharedCopied] = useState(false);
 
-  // Identify the active transit leg (or first transit leg with a routeId) for one-tap rerouting
   const activeLeg = option.legs[activeLegIndex];
   const reroutableLeg =
     (activeLeg?.routeId && activeLeg.fromStopId ? activeLeg : null) ??
     option.legs.find((leg) => Boolean(leg.routeId && leg.fromStopId)) ??
     null;
 
-  return (
-    <div className="space-y-6">
-      {/* Co-Pilot Summary Card */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white/92 p-4 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-0.5 text-[12px] font-semibold text-[#0F766E]">
-              <RouteIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              Active Co-Pilot Trip
-            </span>
-            <h2 className="mt-1.5 text-[20px] font-semibold leading-[1.2] text-slate-900 break-words">
-              {option.title}
-            </h2>
-          </div>
+  const toggleStops = (idx: number) => {
+    setExpandedLegs((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  };
 
-          <div className="shrink-0 text-right font-mono tabular-nums">
-            <div className="text-[20px] font-semibold text-slate-900">
-              ₹{option.totalFareInr}
-            </div>
-            <div className="text-[12px] font-semibold text-slate-600">
-              {option.totalDurationMins} min · {completedCount}/{steps.length} done
-            </div>
-          </div>
+  const toggleStepComplete = (idx: number) => {
+    setCompletedSteps((prev) => {
+      const nextDone = !prev[idx];
+      const updated = { ...prev, [idx]: nextDone };
+      if (nextDone && idx + 1 < option.legs.length) {
+        onSelectLeg(idx + 1);
+      }
+      return updated;
+    });
+  };
+
+  const completedCount = option.legs.filter((_, i) => Boolean(completedSteps[i])).length;
+  const progressPct =
+    option.legs.length > 0
+      ? Math.round((completedCount / option.legs.length) * 100)
+      : 0;
+
+  const handleShareTrip = () => {
+    const legLine = option.legs
+      .map((l) =>
+        l.mode === 'walk'
+          ? `Walk ${l.durationMins}m`
+          : l.mode === 'connector'
+            ? `${l.providerName ?? 'Ride'} ${l.durationMins}m`
+            : `${l.routeCode ?? l.mode} (${l.fromName} → ${l.toName})`,
+      )
+      .join(' › ');
+    const text = `BLRGo Trip: ${option.title}\nTime: ${option.totalDurationMins} min · Fare: ₹${option.totalFareInr}${option.departAtLabel ? ` · Departs ${option.departAtLabel}` : ''}\nRoute: ${legLine}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      void navigator.share({ title: 'BLRGo Journey Plan', text }).catch(() => {});
+      return;
+    }
+    void navigator.clipboard?.writeText(text);
+    setSharedCopied(true);
+    setTimeout(() => setSharedCopied(false), 1800);
+  };
+
+  return (
+    <div className="space-y-3.5">
+      {/* Header: Back arrow + Journey Summary */}
+      <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 pb-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          <button
+            type="button"
+            onClick={onBackToRoutes}
+            className="inline-flex items-center gap-1.5 rounded-lg py-0.5 text-xs font-semibold text-slate-600 transition-colors hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-slate-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>All routes</span>
+          </button>
+
+          <h2 className="truncate text-[15px] font-bold tracking-tight text-slate-900">
+            {option.title}
+          </h2>
+          {option.departAtLabel && option.arriveAtLabel && (
+            <p className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 tabular-nums">
+              <Clock className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+              <span>
+                {option.departAtLabel} → {option.arriveAtLabel}
+                {option.serviceStatus === 'after_hours'
+                  ? ' · After hours (first morning service)'
+                  : option.serviceStatus === 'last_bus'
+                    ? ' · Last trips today'
+                    : ''}
+              </span>
+            </p>
+          )}
         </div>
 
-        {/* Missed Bus / Stuck? Reroute Helper */}
-        {reroutableLeg?.fromStopId && reroutableLeg.routeId && (
-          <div className="border-t border-slate-100 pt-3">
-            <button
-              type="button"
-              onClick={() =>
-                onMissedBusReroute(
-                  reroutableLeg.fromStopId as string,
-                  reroutableLeg.routeId as string,
-                )
-              }
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50/90 px-4 py-2 text-[16px] font-semibold text-[#DC2626] transition-colors hover:bg-red-100/80 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
-            >
-              <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                Missed Bus / Stuck? Reroute from {reroutableLeg.fromName}
-              </span>
-            </button>
-          </div>
-        )}
-
-        {rerouteNotice && (
-          <div
-            role="status"
-            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/80 p-3 text-[16px] font-normal leading-[1.5] text-slate-800"
+        <div className="shrink-0 text-right tabular-nums">
+          <p className="text-[16px] font-bold tracking-tight text-slate-900">
+            {option.totalDurationMins} min
+          </p>
+          <p className="text-xs font-semibold text-slate-500">
+            ₹{option.totalFareInr}
+            {option.savingsVsCabInr > 0 && option.tier !== 'fallback'
+              ? ` · Save ₹${option.savingsVsCabInr}`
+              : ''}
+          </p>
+          <button
+            type="button"
+            onClick={handleShareTrip}
+            className="mt-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 hover:text-slate-900"
           >
-            <AlertTriangle
-              className="mt-1 h-4 w-4 shrink-0 text-[#DC2626]"
-              aria-hidden="true"
-            />
-            <span>{rerouteNotice}</span>
-          </div>
-        )}
-      </section>
+            {sharedCopied ? (
+              <Check className="h-2.5 w-2.5 text-emerald-600" aria-hidden="true" />
+            ) : (
+              <Share2 className="h-2.5 w-2.5" aria-hidden="true" />
+            )}
+            <span>{sharedCopied ? 'Copied' : 'Share'}</span>
+          </button>
+        </div>
+      </div>
 
-      {/* Stop-by-Stop Checklist */}
-      <section aria-label="Step-by-step transit checklist" className="space-y-3">
-        <p className="text-[12px] font-semibold uppercase tracking-wide text-slate-600">
-          Tap any step to focus that leg on the map
-        </p>
+      {/* Live Journey Step Checklist Progress */}
+      <div className="space-y-1 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2">
+        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 tabular-nums">
+          <span>
+            Co-Pilot Progress ({completedCount} of {option.legs.length} steps)
+          </span>
+          <span className="text-emerald-700">{progressPct}%</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+          <div
+            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
 
-        <ol className="space-y-3">
-          {steps.map((step, index) => {
-            const isCompleted = completedSet.has(step.id);
-            const isActiveLeg = step.legIndex === activeLegIndex;
-            const isCountdown = step.kind === 'countdown';
-            const isTransfer = step.kind === 'transfer';
+      {rerouteNotice && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-900"
+        >
+          <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+          <span>{rerouteNotice}</span>
+        </div>
+      )}
 
-            return (
-              <li
-                key={step.id}
-                className={cn(
-                  'rounded-2xl border bg-white/92 p-4 shadow-sm transition-all',
-                  isActiveLeg
-                    ? 'border-[#0F766E] ring-2 ring-[#0F766E]'
-                    : 'border-slate-200/80',
-                  isCompleted && 'bg-slate-50/90',
-                )}
-              >
-                <div className="flex items-start gap-3">
-                  {/* 44px Touch-Target Checkmark */}
-                  <button
-                    type="button"
-                    onClick={() => onToggleStepComplete(step.id)}
-                    aria-pressed={isCompleted}
-                    aria-label={
-                      isCompleted
-                        ? `Mark step ${index + 1} (${step.title}) as not completed`
-                        : `Mark step ${index + 1} (${step.title}) as completed`
-                    }
+      {rerouteError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2 text-xs text-rose-800"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden="true" />
+          <span>{rerouteError}</span>
+        </div>
+      )}
+
+      {/* Vertical Timeline */}
+      <ol aria-label="Turn-by-turn journey steps" className="space-y-1">
+        {option.legs.map((leg, index) => {
+          const isActive = index === activeLegIndex;
+          const isTransit = leg.mode === 'bus' || leg.mode === 'metro';
+          const isConnector = leg.mode === 'connector';
+          const isWalk = leg.mode === 'walk';
+          const isExpanded = Boolean(expandedLegs[index]);
+          const stopCount = leg.stopCount ?? leg.intermediateStops.length + 1;
+          const landmarkTip = leg.landmarkCue;
+          const alightingCue = getAlightingCue(leg);
+
+          return (
+            <li
+              key={`${option.id}-step-${index}`}
+              className={cn(
+                'relative rounded-xl border p-3 transition-all',
+                isActive
+                  ? 'border-slate-300 bg-white shadow-xs'
+                  : 'border-transparent bg-transparent hover:bg-slate-50/80',
+              )}
+            >
+              <div className="flex items-stretch gap-3">
+                {/* Mode-colored vertical timeline track */}
+                <div
+                  aria-hidden="true"
+                  className="flex w-5 shrink-0 flex-col items-center pt-0.5"
+                >
+                  <span
                     className={cn(
-                      'flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors focus-visible:outline-2 focus-visible:outline-[#0F766E]',
-                      isCompleted
-                        ? 'border-[#0F766E] bg-[#0F766E] text-white'
-                        : 'border-slate-300 bg-white text-slate-400 hover:border-[#0F766E] hover:text-[#0F766E]',
+                      'flex h-5 w-5 items-center justify-center rounded-full text-white shadow-xs',
+                      getTrackColor(leg),
                     )}
                   >
-                    <Check className="h-5 w-5" aria-hidden="true" />
-                  </button>
+                    {leg.mode === 'bus' && <Bus className="h-3 w-3" />}
+                    {leg.mode === 'metro' && <TrainFront className="h-3 w-3" />}
+                    {leg.mode === 'walk' && <Footprints className="h-3 w-3" />}
+                    {leg.mode === 'connector' && <Navigation className="h-3 w-3" />}
+                  </span>
 
-                  {/* Step Body — clicking pans/highlights leg on map */}
+                  {index < option.legs.length - 1 && (
+                    <span
+                      className={cn(
+                        'my-1 w-0.5 flex-1 rounded-full',
+                        isWalk
+                          ? 'border-l-2 border-dotted border-slate-300 bg-transparent'
+                          : isConnector
+                            ? 'border-l-2 border-dashed border-orange-400 bg-transparent'
+                            : getTrackColor(leg),
+                      )}
+                    />
+                  )}
+                </div>
+
+                {/* Leg Details */}
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <button
                     type="button"
-                    onClick={() => onSelectLeg(step.legIndex)}
-                    className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-[#0F766E]"
+                    onClick={() => onSelectLeg(index)}
+                    className="w-full text-left focus-visible:outline-2 focus-visible:outline-slate-900"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[12px] font-semibold text-slate-500 tabular-nums">
-                        Step {index + 1}
-                      </span>
-
-                      {step.routeCode && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={cn(
-                            'rounded-lg border px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums',
-                            getStepBadgeClasses(step),
+                            'rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-tight',
+                            getLegPillClasses(leg),
                           )}
                         >
-                          {step.routeCode}
+                          {leg.mode === 'bus'
+                            ? `BMTC ${leg.routeCode ?? ''}`.trim()
+                            : leg.mode === 'metro'
+                              ? leg.routeCode ?? 'Metro'
+                              : leg.mode === 'connector'
+                                ? leg.providerName ?? 'Connector'
+                                : 'Walk'}
                         </span>
-                      )}
 
-                      {step.durationMins !== undefined && step.durationMins > 0 && (
-                        <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold text-slate-600 tabular-nums">
-                          {step.durationMins} min
-                        </span>
-                      )}
+                        {leg.headwayMins && (
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            Every {leg.headwayMins} min
+                          </span>
+                        )}
+                      </div>
 
-                      {isCountdown && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[12px] font-semibold text-[#B45309]">
-                          <BellRing className="h-3 w-3" aria-hidden="true" />
-                          2 stops before alighting
-                        </span>
-                      )}
-
-                      {isTransfer && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[12px] font-semibold text-[#334155]">
-                          <Footprints className="h-3 w-3" aria-hidden="true" />
-                          Hub Interchange
-                        </span>
-                      )}
+                      <span className="shrink-0 text-xs font-semibold text-slate-700 tabular-nums">
+                        {leg.durationMins} min
+                        {leg.fareInr > 0 ? ` · ₹${leg.fareInr}` : ''}
+                      </span>
                     </div>
 
-                    <h3
-                      className={cn(
-                        'mt-1.5 text-[20px] font-semibold leading-[1.2] break-words',
-                        isCompleted ? 'text-slate-500 line-through' : 'text-slate-900',
-                      )}
-                    >
-                      {step.title}
-                    </h3>
-
-                    <p className="mt-1.5 text-[16px] font-normal leading-[1.5] text-slate-700 break-words">
-                      {step.instruction}
+                    <p className="mt-1 text-[13px] font-semibold tracking-tight text-slate-900">
+                      {leg.fromName} → {leg.toName}
                     </p>
 
-                    {step.landmark && (
-                      <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-[12px] font-semibold leading-[1.35] text-slate-600 break-words">
-                        <MapPin
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0F766E]"
+                    {(leg.departAtLabel || (leg.nextDepartures && leg.nextDepartures.length > 0)) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                        {leg.departAtLabel && leg.arriveAtLabel && (
+                          <span className="font-semibold text-emerald-800">
+                            {leg.departAtLabel} → {leg.arriveAtLabel}
+                          </span>
+                        )}
+                        {isTransit && typeof leg.waitMins === 'number' && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {leg.serviceStatus === 'after_hours'
+                              ? 'Next morning'
+                              : leg.waitMins === 0
+                                ? 'Departing now'
+                                : `Wait ${leg.waitMins}m`}
+                          </span>
+                        )}
+                        {isTransit && leg.nextDepartures && leg.nextDepartures.length > 1 && (
+                          <span className="text-[10px] text-slate-500">
+                            Next: {leg.nextDepartures.slice(1).join(', ')}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                      {leg.instruction}
+                    </p>
+                  </button>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleStepComplete(index)}
+                      aria-pressed={Boolean(completedSteps[index])}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition-colors',
+                        completedSteps[index]
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
+                      )}
+                    >
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <span>{completedSteps[index] ? 'Step Done' : 'Mark step done'}</span>
+                    </button>
+                  </div>
+
+                  {(landmarkTip || alightingCue) && (
+                    <div className="space-y-1 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-[11px] text-slate-600">
+                      {landmarkTip && (
+                        <p className="flex items-start gap-1.5">
+                          <MapPin
+                            className="mt-0.5 h-3 w-3 shrink-0 text-emerald-700"
+                            aria-hidden="true"
+                          />
+                          <span>{landmarkTip}</span>
+                        </p>
+                      )}
+                      {alightingCue && (
+                        <p className="font-medium text-amber-800">{alightingCue}</p>
+                      )}
+                    </div>
+                  )}
+
+                  {isTransit && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => toggleStops(index)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        <ChevronDown
+                          className={cn(
+                            'h-3 w-3 transition-transform',
+                            isExpanded && 'rotate-180',
+                          )}
                           aria-hidden="true"
                         />
-                        <span>Landmark: {step.landmark}</span>
-                      </p>
-                    )}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
+                        <span className="tabular-nums">
+                          {stopCount} {stopCount === 1 ? 'stop' : 'stops'}
+                          {leg.intermediateStops.length > 0
+                            ? isExpanded
+                              ? ' · Hide stops'
+                              : ' · View stops'
+                            : ''}
+                        </span>
+                      </button>
 
-      {/* Bottom Back Action */}
-      <div>
-        <button
-          type="button"
-          onClick={onBackToRoutes}
-          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200/80 bg-white/92 px-4 py-2.5 text-[16px] font-semibold text-slate-700 shadow-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#0F766E]"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Compare All Route Options</span>
-        </button>
+                      {isExpanded && leg.intermediateStops.length > 0 && (
+                        <ul className="mt-1.5 space-y-1 border-l border-slate-200 pl-2.5">
+                          {leg.intermediateStops.map((stop) => (
+                            <li key={stop.id} className="text-[11px] text-slate-600">
+                              <span className="font-medium text-slate-800">
+                                {stop.name}
+                              </span>
+                              <span className="text-slate-400"> — {stop.area}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {isConnector && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {buildCommuterAppLinks({
+                        from: leg.fromLatLng,
+                        to: leg.toLatLng,
+                        fromLabel: leg.fromName,
+                        toLabel: leg.toName,
+                        mapsMode: 'driving',
+                      }).map((app) => (
+                        <a
+                          key={app.id}
+                          href={app.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() =>
+                            trackMonetizationEventClient({
+                              eventType: 'click',
+                              provider: app.id,
+                              placement: 'copilot',
+                              originLabel: leg.fromName,
+                              destinationLabel: leg.toName,
+                              estimatedFareInr: leg.fareInr,
+                            })
+                          }
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                            app.accentClass,
+                          )}
+                        >
+                          <span>{app.name}</span>
+                          <ExternalLink className="h-2.5 w-2.5 opacity-80" aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      {option.legs.length > 0 && (
+        <div className="border-t border-slate-200/80 pt-3">
+          <p className="text-[11px] font-semibold text-slate-600">
+            Book or open direct pickup → drop
+          </p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {buildCommuterAppLinks({
+              from: option.legs[0].fromLatLng,
+              to: option.legs[option.legs.length - 1].toLatLng,
+              fromLabel: option.legs[0].fromName,
+              toLabel: option.legs[option.legs.length - 1].toName,
+              mapsMode: option.tier === 'fallback' ? 'driving' : 'transit',
+            }).map((app) => (
+              <a
+                key={app.id}
+                href={app.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() =>
+                  trackMonetizationEventClient({
+                    eventType: 'click',
+                    provider: app.id,
+                    placement: 'copilot',
+                    originLabel: option.legs[0].fromName,
+                    destinationLabel: option.legs[option.legs.length - 1].toName,
+                    estimatedFareInr: option.directCabFareInr,
+                  })
+                }
+                title={
+                  app.prefillsRoute
+                    ? `${app.name}: Opens directly with pickup & destination filled`
+                    : `${app.name}: Opens app/site`
+                }
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors',
+                  app.accentClass,
+                )}
+              >
+                <span>{app.name}</span>
+                {app.prefillsRoute && (
+                  <span className="rounded bg-black/10 px-1 py-px text-[9px] font-bold">
+                    Direct
+                  </span>
+                )}
+                <ExternalLink className="h-2.5 w-2.5 opacity-80" aria-hidden="true" />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {reroutableLeg?.fromStopId && reroutableLeg.routeId && (
+        <div className="border-t border-slate-200/80 pt-3">
+          <button
+            type="button"
+            disabled={isRerouting}
+            onClick={() =>
+              onMissedBusReroute(
+                reroutableLeg.fromStopId as string,
+                reroutableLeg.routeId as string,
+              )
+            }
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50/80 hover:text-rose-700 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-slate-900"
+          >
+            <RefreshCw
+              className={cn('h-3.5 w-3.5', isRerouting && 'animate-spin')}
+              aria-hidden="true"
+            />
+            <span>
+              {isRerouting
+                ? 'Finding next option...'
+                : `Missed bus? Reroute from ${reroutableLeg.fromName}`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Official Bengaluru Commuter Helplines */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-[10px] font-medium text-slate-500">
+        <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+          <Phone className="h-3 w-3" aria-hidden="true" />
+          Transit Helplines
+        </span>
+        <div className="flex items-center gap-3 tabular-nums">
+          <a href="tel:08022483777" className="hover:text-slate-900 hover:underline">
+            BMTC: 080-22483777
+          </a>
+          <a href="tel:180042512345" className="hover:text-slate-900 hover:underline">
+            Metro: 1800-425-12345
+          </a>
+        </div>
       </div>
     </div>
   );
