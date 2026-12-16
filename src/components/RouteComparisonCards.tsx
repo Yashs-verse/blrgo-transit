@@ -98,6 +98,9 @@ function getLegBadgeText(leg: JourneyLeg): string {
     return leg.routeCode ?? 'Metro';
   }
   if (leg.mode === 'connector') {
+    if (leg.providerName?.toLowerCase().includes('auto')) {
+      return `Auto ${leg.durationMins}m`;
+    }
     const provider = leg.providerName?.split(' ')[0] ?? 'Ride';
     return `${provider} ${leg.durationMins}m`;
   }
