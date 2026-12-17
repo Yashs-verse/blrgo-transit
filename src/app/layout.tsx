@@ -45,16 +45,22 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       style={{ colorScheme: 'light' }}
       className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      {adsenseClient && (
-        <head>
-          <meta name="google-adsense-account" content={adsenseClient} />
-          <script
-            async
-            src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsenseClient)}`}
-            crossOrigin="anonymous"
-          />
-        </head>
-      )}
+      <head>
+        <meta
+          name="mitgo-verification"
+          content="57ea5a6d-3efb-46af-98df-a285a789bf46"
+        />
+        {adsenseClient && (
+          <>
+            <meta name="google-adsense-account" content={adsenseClient} />
+            <script
+              async
+              src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsenseClient)}`}
+              crossOrigin="anonymous"
+            />
+          </>
+        )}
+      </head>
       <body className="min-h-dvh bg-slate-50 text-slate-900 antialiased selection:bg-slate-900 selection:text-white">
         {children}
       </body>
