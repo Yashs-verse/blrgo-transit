@@ -2267,7 +2267,16 @@ export function getUpcomingStopDepartures(
     });
   }
 
-  return items
+  const bestByRoute = new Map<string, StopDepartureSchedule>();
+  for (const item of items) {
+    const key = `${item.mode}:${item.routeCode}`;
+    const existing = bestByRoute.get(key);
+    if (!existing || item.waitMins < existing.waitMins) {
+      bestByRoute.set(key, item);
+    }
+  }
+
+  return Array.from(bestByRoute.values())
     .sort((a, b) => {
       if (a.mode !== b.mode) return a.mode === 'metro' ? -1 : 1;
       return a.waitMins - b.waitMins;

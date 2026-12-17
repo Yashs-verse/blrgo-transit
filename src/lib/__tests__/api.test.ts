@@ -31,6 +31,7 @@ import {
   decodeGooglePolyline,
   fetchGoogleTransitOptions,
 } from '@/lib/googleTransit';
+import { cleanBmtcRouteCode } from '@/lib/repositories/localTransitRepo';
 import { pickContextualSponsor } from '@/lib/monetize';
 import { buildUberDeepLink } from '@/lib/rideLinks';
 import { getTransitNetworkWithSource } from '@/lib/repositories/transitRepository';
@@ -957,5 +958,39 @@ describe('apiClient.ts', () => {
 
     const logoutRes = await deleteMonetizeAuth();
     expect(logoutRes.status).toBe(200);
+  });
+
+  it('strips internal BMTC backend depot tags from visible bus route numbers', async () => {
+    expect(cleanBmtcRouteCode('285-MC YSTF-NES-DBP', 'bus')).toBe('285-MC');
+    expect(cleanBmtcRouteCode('285 BELF-HBLB-DBP', 'bus')).toBe('285');
+    expect(cleanBmtcRouteCode('BC-3A D27G-BMS', 'bus')).toBe('BC-3A');
+    expect(cleanBmtcRouteCode('GREEN-LINE', 'metro')).toBe('GREEN-LINE');
+
+    const res = await postPlan(
+      new Request('http://localhost/api/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          originStopId: 'rajanukunte',
+          destinationStopId: 'yelahanka-new-town',
+          departureTime: '19:45',
+          preference: 'balanced',
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const busLegs = json.result.primaryOptions.flatMap(
+      (opt: { legs: Array<{ mode: string; routeCode?: string }> }) =>
+        opt.legs.filter((l) => l.mode === 'bus' && l.routeCode),
+    );
+    expect(busLegs.length).toBeGreaterThan(0);
+    for (const leg of busLegs) {
+      expect(leg.routeCode).not.toContain(' ');
+    }
+    const directCodes = json.result.primaryOptions
+      .filter((o: { tier: string }) => o.tier === 'direct')
+      .map((o: { legs: Array<{ routeCode?: string }> }) => o.legs[0]?.routeCode);
+    expect(new Set(directCodes).size).toBe(directCodes.length);
   });
 });

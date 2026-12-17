@@ -32,6 +32,21 @@ interface CompactGtfsJson {
 
 let cachedCityNetwork: TransitNetwork | null = null;
 
+/**
+ * Strips internal BMTC depot/via shorthand tags (e.g. "285-MC YSTF-NES-DBP" -> "285-MC")
+ * so commuters see the exact route number displayed on the bus front board.
+ */
+export function cleanBmtcRouteCode(
+  rawCode: string,
+  mode: 'bus' | 'metro',
+): string {
+  const trimmed = rawCode.trim();
+  if (mode === 'metro') return trimmed;
+  const spaceIdx = trimmed.indexOf(' ');
+  if (spaceIdx <= 0) return trimmed;
+  return trimmed.slice(0, spaceIdx).trim();
+}
+
 function buildCityWideLocalNetwork(): TransitNetwork {
   if (cachedCityNetwork) {
     return cachedCityNetwork;
@@ -85,11 +100,12 @@ function buildCityWideLocalNetwork(): TransitNetwork {
           ? departureMins
           : undefined;
 
+    const mode = isMetro === 1 ? 'metro' : 'bus';
     routes.push({
       id,
-      code,
+      code: cleanBmtcRouteCode(code, mode),
       name,
-      mode: isMetro === 1 ? 'metro' : 'bus',
+      mode,
       service_tier: tiers[tierIdx] ?? 'ordinary',
       headway_mins: headwayMins,
       is_bidirectional: isBidirectional === 1,
