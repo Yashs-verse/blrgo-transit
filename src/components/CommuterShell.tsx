@@ -728,17 +728,18 @@ export function CommuterShell({
       <div className="min-h-dvh w-screen bg-[radial-gradient(ellipse_at_top,_#f8fafc_0%,_#eef2f7_100%)] px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] text-slate-900">
         <div className="mx-auto flex w-full max-w-[500px] flex-col gap-5 sm:pt-8">
           {/* Top Brand Bar */}
-          <header className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
+          <header className="animate-panel-enter flex items-center justify-between gap-3">
+            <div className="group flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm transition-transform duration-300 group-hover:rotate-12 group-hover:scale-105">
                 <Navigation className="h-4 w-4" aria-hidden="true" />
               </span>
               <div>
-                <div className="flex items-baseline gap-1.5">
+                <div className="flex items-center gap-1.5">
                   <span className="text-[18px] font-bold tracking-tight text-slate-900">
                     BLRGo
                   </span>
-                  <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden="true" />
                     Bengaluru
                   </span>
                 </div>
@@ -750,7 +751,7 @@ export function CommuterShell({
               onClick={handleToggleNearby}
               aria-pressed={overlayMode === 'nearby'}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold tracking-tight transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold tracking-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-2 focus-visible:outline-slate-900',
                 overlayMode === 'nearby'
                   ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
                   : 'border-slate-200 bg-white text-slate-700 shadow-xs hover:border-slate-300 hover:text-slate-950',
@@ -790,7 +791,10 @@ export function CommuterShell({
           )}
 
           {/* Spacious Glassmorphic Search Card — overflow-visible so dropdown never clips! */}
-          <main className="rounded-3xl border border-slate-200/90 bg-white/95 p-4 shadow-[0_14px_40px_rgba(15,23,42,0.07)] backdrop-blur-xl sm:p-5">
+          <main
+            style={{ animationDelay: '70ms' }}
+            className="animate-panel-enter rounded-3xl border border-slate-200/90 bg-white/95 p-4 shadow-[0_14px_40px_rgba(15,23,42,0.07)] backdrop-blur-xl sm:p-5"
+          >
             <JourneySearch
               stops={initialNetwork.stops}
               origin={origin}

@@ -465,6 +465,7 @@ export function JourneySearch({
 }: JourneySearchProps) {
   const originInputRef = useRef<HTMLInputElement | null>(null);
   const destinationInputRef = useRef<HTMLInputElement | null>(null);
+  const [swapTurns, setSwapTurns] = useState(0);
 
   useEffect(() => {
     if (focusOriginNonce > 0) {
@@ -484,13 +485,18 @@ export function JourneySearch({
       {/* Unified Connected From / To Input Card */}
       <div className="relative rounded-2xl border border-slate-200/90 bg-slate-50/80 px-3 py-1 shadow-inner">
         <div className="flex items-stretch gap-2.5">
-          {/* Vertical dotted connector track (○ -> ●) */}
+          {/* Vertical dotted connector track (○ -> ●) with cute live commuter bead */}
           <div
             aria-hidden="true"
             className="flex w-3.5 shrink-0 flex-col items-center py-4"
           >
-            <span className="h-2.5 w-2.5 rounded-full border-2 border-emerald-600 bg-white" />
-            <span className="my-1 w-px flex-1 border-l border-dashed border-slate-300" />
+            <span className="relative flex h-3 w-3 items-center justify-center">
+              <span className="blrgo-origin-ripple absolute h-3.5 w-3.5 rounded-full bg-emerald-400/50" />
+              <span className="relative h-2.5 w-2.5 rounded-full border-2 border-emerald-600 bg-white" />
+            </span>
+            <span className="relative my-1 w-px flex-1 border-l border-dashed border-slate-300">
+              <span className="blrgo-track-dot absolute left-0 h-2 w-2 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.65)]" />
+            </span>
             <span className="h-2.5 w-2.5 rounded-full bg-slate-900" />
           </div>
 
@@ -498,7 +504,7 @@ export function JourneySearch({
           <div className="min-w-0 flex-1 divide-y divide-slate-200/80">
             <InlinePlaceInput
               roleLabel="Origin"
-              placeholder="From stop, school, office, landmark..."
+              placeholder="From stop, college, or landmark"
               localStops={stops}
               selected={origin}
               excludedStopId={destination?.stopId}
@@ -535,7 +541,7 @@ export function JourneySearch({
 
             <InlinePlaceInput
               roleLabel="Destination"
-              placeholder="Where to? (school, office, mall, stop)"
+              placeholder="Where to? (stop, mall, office)"
               localStops={stops}
               selected={destination}
               excludedStopId={origin?.stopId}
@@ -549,27 +555,35 @@ export function JourneySearch({
         {/* Circular Swap Button */}
         <button
           type="button"
-          onClick={onSwap}
+          onClick={() => {
+            setSwapTurns((turns) => turns + 1);
+            onSwap();
+          }}
           aria-label="Swap origin and destination"
           title="Swap origin and destination"
-          className="absolute top-1/2 right-2.5 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm transition-all hover:scale-105 hover:border-slate-300 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-slate-900"
+          className="absolute top-1/2 right-2.5 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-600 shadow-sm transition-all duration-200 hover:scale-105 hover:border-slate-300 hover:text-slate-950 active:scale-90 focus-visible:outline-2 focus-visible:outline-slate-900"
         >
-          <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowUpDown
+            className="blrgo-spring-rotate h-3.5 w-3.5"
+            style={{ transform: `rotate(${swapTurns * 180}deg)` }}
+            aria-hidden="true"
+          />
         </button>
       </div>
 
       {/* Slim Horizontal Quick-Destination Chips */}
       <div
         aria-label="Popular destinations"
-        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pr-6 pb-0.5 [mask-image:linear-gradient(to_right,black_88%,transparent_100%)]"
       >
-        {QUICK_DESTINATIONS.map((chip) => {
+        {QUICK_DESTINATIONS.map((chip, chipIdx) => {
           const matchedStop = stops.find((s) => s.id === chip.stopId);
           const isSelected = destination?.stopId === chip.stopId;
           return (
             <button
               key={chip.stopId}
               type="button"
+              style={{ animationDelay: `${120 + chipIdx * 55}ms` }}
               onClick={() => {
                 onSelectDestination({
                   label: matchedStop?.name ?? chip.label,
@@ -584,13 +598,16 @@ export function JourneySearch({
                 }
               }}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                'blrgo-chip-enter group inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all duration-200 hover:-translate-y-0.5 active:scale-95 focus-visible:outline-2 focus-visible:outline-slate-900',
                 isSelected
                   ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
                   : 'border-slate-200/80 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
               )}
             >
-              <MapPin className="h-3 w-3 opacity-70" aria-hidden="true" />
+              <MapPin
+                className="h-3 w-3 opacity-70 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-6"
+                aria-hidden="true"
+              />
               <span>{chip.label}</span>
             </button>
           );
@@ -672,8 +689,15 @@ export function JourneySearch({
             <div
               role="tablist"
               aria-label="Route preference"
-              className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
+              className="relative grid grid-cols-3 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
             >
+              <span
+                aria-hidden="true"
+                className="blrgo-sliding-pill pointer-events-none absolute top-1 bottom-1 left-1 z-0 w-[calc((100%-0.5rem)/3)] rounded-lg bg-white shadow-xs"
+                style={{
+                  transform: `translateX(${Math.max(0, HERO_FILTER_OPTIONS.findIndex((i) => i.value === filter)) * 100}%)`,
+                }}
+              />
               {HERO_FILTER_OPTIONS.map((item) => {
                 const active = filter === item.value;
                 return (
@@ -684,9 +708,9 @@ export function JourneySearch({
                     aria-selected={active}
                     onClick={() => onChangeFilter(item.value)}
                     className={cn(
-                      'rounded-lg px-2 py-2 text-xs font-semibold tracking-tight transition-all',
+                      'relative z-10 rounded-lg px-2 py-2 text-xs font-semibold tracking-tight transition-colors active:scale-[0.97]',
                       active
-                        ? 'bg-white text-slate-900 shadow-xs'
+                        ? 'text-slate-900'
                         : 'text-slate-600 hover:text-slate-900',
                     )}
                   >
@@ -703,14 +727,23 @@ export function JourneySearch({
               disabled={!canSubmit}
               onClick={onSubmitSearch}
               className={cn(
-                'flex h-12 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold tracking-tight transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                'group relative flex h-12 w-full items-center justify-center gap-2 overflow-hidden rounded-xl px-4 text-sm font-semibold tracking-tight transition-all duration-200 focus-visible:outline-2 focus-visible:outline-slate-900',
                 canSubmit
-                  ? 'bg-slate-900 text-white shadow-md hover:bg-slate-800 active:scale-[0.99]'
+                  ? 'bg-slate-900 text-white shadow-md hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-lg active:scale-[0.98]'
                   : 'cursor-not-allowed bg-slate-200 text-slate-400',
               )}
             >
-              <span>Find Best Routes</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              {canSubmit && (
+                <span
+                  aria-hidden="true"
+                  className="blrgo-cta-shine pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/15 to-transparent"
+                />
+              )}
+              <span className="relative z-10">Find Best Routes</span>
+              <ArrowRight
+                className="relative z-10 h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
+                aria-hidden="true"
+              />
             </button>
           )}
         </div>

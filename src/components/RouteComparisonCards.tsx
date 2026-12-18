@@ -160,8 +160,33 @@ function RouteCardSkeleton() {
   );
 }
 
+function CuteBusLoader() {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-white/95 px-3.5 py-2.5 shadow-xs">
+      <div className="relative flex w-14 shrink-0 flex-col items-center">
+        <span className="blrgo-bus-bob inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-blue-600 ring-1 ring-blue-200/80">
+          <Bus className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <span
+          aria-hidden="true"
+          className="blrgo-road-scroll mt-1 h-0.5 w-full rounded-full"
+        />
+      </div>
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-slate-800">
+          Checking BMTC &amp; Metro routes…
+        </p>
+        <p className="text-[11px] text-slate-500">
+          Matching live departures and fares
+        </p>
+      </div>
+    </div>
+  );
+}
+
 interface RouteOptionCardProps {
   option: JourneyOption;
+  index?: number;
   isSelected: boolean;
   dataSource?: 'google_live' | 'gtfs_schedule' | null;
   onSelect: (option: JourneyOption) => void;
@@ -169,6 +194,7 @@ interface RouteOptionCardProps {
 
 function RouteOptionCard({
   option,
+  index = 0,
   isSelected,
   dataSource,
   onSelect,
@@ -191,8 +217,9 @@ function RouteOptionCard({
       type="button"
       onClick={() => onSelect(option)}
       aria-pressed={isSelected}
+      style={{ animationDelay: `${Math.min(index * 50, 350)}ms` }}
       className={cn(
-        'group w-full rounded-xl border bg-white/95 p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-slate-900',
+        'blrgo-route-card group w-full rounded-xl border bg-white/95 p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.995] focus-visible:outline-2 focus-visible:outline-slate-900',
         isSelected
           ? 'border-slate-900 ring-1 ring-slate-900 shadow-sm'
           : 'border-slate-200/85 hover:border-slate-300',
@@ -216,7 +243,7 @@ function RouteOptionCard({
 
         <div className="flex items-center gap-2">
           {option.savingsVsCabInr > 0 && option.tier !== 'fallback' && (
-            <span className="hidden text-[11px] font-semibold text-emerald-700 tabular-nums sm:inline">
+            <span className="blrgo-savings-badge hidden rounded-md bg-emerald-50/90 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums sm:inline-block">
               Save ₹{option.savingsVsCabInr}
             </span>
           )}
@@ -242,9 +269,11 @@ function RouteOptionCard({
                 getLegBadgeStyle(leg),
               )}
             >
-              {leg.mode === 'bus' && <Bus className="h-3 w-3" aria-hidden="true" />}
+              {leg.mode === 'bus' && (
+                <Bus className="blrgo-active-bus h-3 w-3" aria-hidden="true" />
+              )}
               {leg.mode === 'metro' && (
-                <TrainFront className="h-3 w-3" aria-hidden="true" />
+                <TrainFront className="blrgo-active-bus h-3 w-3" aria-hidden="true" />
               )}
               {leg.mode === 'walk' && (
                 <Footprints className="h-3 w-3" aria-hidden="true" />
@@ -330,7 +359,7 @@ function RouteOptionCard({
                 title="Estimated CO2 saved vs solo car/cab"
                 className="hidden items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 tabular-nums sm:inline-flex"
               >
-                <Leaf className="h-2.5 w-2.5" aria-hidden="true" />
+                <Leaf className="blrgo-leaf-icon h-2.5 w-2.5" aria-hidden="true" />
                 {co2SavedKg} kg CO₂
               </span>
             )}
@@ -411,8 +440,15 @@ export function RouteComparisonCards({
       <div
         role="tablist"
         aria-label="Sort routes"
-        className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
+        className="relative grid grid-cols-3 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
       >
+        <span
+          aria-hidden="true"
+          className="blrgo-sliding-pill pointer-events-none absolute top-1 bottom-1 left-1 z-0 w-[calc((100%-0.5rem)/3)] rounded-lg bg-white shadow-xs"
+          style={{
+            transform: `translateX(${Math.max(0, FILTER_TABS.findIndex((t) => t.value === filter)) * 100}%)`,
+          }}
+        />
         {FILTER_TABS.map((tab) => {
           const active = filter === tab.value;
           return (
@@ -423,9 +459,9 @@ export function RouteComparisonCards({
               aria-selected={active}
               onClick={() => onChangeFilter(tab.value)}
               className={cn(
-                'rounded-lg px-2 py-1.5 text-[12px] font-semibold tracking-tight transition-all focus-visible:outline-2 focus-visible:outline-slate-900',
+                'relative z-10 rounded-lg px-2 py-1.5 text-[12px] font-semibold tracking-tight transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-slate-900',
                 active
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'text-slate-900'
                   : 'text-slate-600 hover:text-slate-900',
               )}
             >
@@ -438,6 +474,7 @@ export function RouteComparisonCards({
       {/* Loading Skeletons */}
       {isLoading && (
         <div className="space-y-2.5" aria-busy="true" aria-label="Finding routes">
+          <CuteBusLoader />
           <RouteCardSkeleton />
           <RouteCardSkeleton />
           <RouteCardSkeleton />
@@ -500,10 +537,11 @@ export function RouteComparisonCards({
       {/* Primary Public Transport Options (Always Ranked First) */}
       {!isLoading && publicTransitOptions.length > 0 && (
         <section aria-label="Public transit routes" className="space-y-2">
-          {publicTransitOptions.map((option) => (
+          {publicTransitOptions.map((option, idx) => (
             <RouteOptionCard
               key={option.id}
               option={option}
+              index={idx}
               isSelected={option.id === selectedOptionId}
               dataSource={dataSource}
               onSelect={onSelectOption}
@@ -525,10 +563,11 @@ export function RouteComparisonCards({
             <div className="h-px flex-1 bg-slate-200/80" />
           </div>
 
-          {hybridOptions.map((option) => (
+          {hybridOptions.map((option, idx) => (
             <RouteOptionCard
               key={option.id}
               option={option}
+              index={publicTransitOptions.length + idx}
               isSelected={option.id === selectedOptionId}
               onSelect={onSelectOption}
             />
@@ -548,10 +587,11 @@ export function RouteComparisonCards({
               </summary>
 
               <div className="space-y-2 border-t border-slate-200/70 p-2.5">
-                {fallbackOptions.map((option) => (
+                {fallbackOptions.map((option, idx) => (
                   <RouteOptionCard
                     key={option.id}
                     option={option}
+                    index={idx}
                     isSelected={option.id === selectedOptionId}
                     onSelect={onSelectOption}
                   />

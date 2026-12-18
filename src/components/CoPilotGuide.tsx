@@ -211,7 +211,7 @@ export function CoPilotGuide({
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
           <div
-            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+            className="relative h-full rounded-full bg-emerald-600 transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -252,8 +252,9 @@ export function CoPilotGuide({
           return (
             <li
               key={`${option.id}-step-${index}`}
+              style={{ animationDelay: `${index * 60}ms` }}
               className={cn(
-                'relative rounded-xl border p-3 transition-all',
+                'blrgo-route-card relative rounded-xl border p-3 transition-all',
                 isActive
                   ? 'border-slate-300 bg-white shadow-xs'
                   : 'border-transparent bg-transparent hover:bg-slate-50/80',
@@ -367,13 +368,19 @@ export function CoPilotGuide({
                       onClick={() => toggleStepComplete(index)}
                       aria-pressed={Boolean(completedSteps[index])}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition-colors',
+                        'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition-all duration-200 active:scale-95',
                         completedSteps[index]
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                           : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900',
                       )}
                     >
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <CheckCircle2
+                        className={cn(
+                          'h-3 w-3',
+                          completedSteps[index] && 'blrgo-check-pop text-emerald-600',
+                        )}
+                        aria-hidden="true"
+                      />
                       <span>{completedSteps[index] ? 'Step Done' : 'Mark step done'}</span>
                     </button>
                   </div>

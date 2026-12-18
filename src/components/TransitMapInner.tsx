@@ -74,9 +74,9 @@ function createInspectedIcon(): L.DivIcon {
 function createOriginIcon(): L.DivIcon {
   return L.divIcon({
     className: 'bg-transparent border-0',
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
-    html: '<div style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;"><span style="width:18px;height:18px;border-radius:9999px;background:#10B981;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    html: '<div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="blrgo-origin-ripple" style="position:absolute;width:24px;height:24px;border-radius:9999px;background:rgba(16,185,129,0.36);"></span><span style="position:relative;width:18px;height:18px;border-radius:9999px;background:#10B981;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
   });
 }
 
@@ -85,7 +85,7 @@ function createDestinationIcon(): L.DivIcon {
     className: 'bg-transparent border-0',
     iconSize: [24, 24],
     iconAnchor: [12, 12],
-    html: '<div style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;"><span style="width:18px;height:18px;border-radius:9999px;background:#0F172A;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.32);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
+    html: '<div class="blrgo-pin-drop" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;"><span style="width:18px;height:18px;border-radius:9999px;background:#0F172A;border:3px solid #FFFFFF;box-shadow:0 3px 10px rgba(15,23,42,0.32);display:flex;align-items:center;justify-content:center;"><span style="width:5px;height:5px;border-radius:9999px;background:#FFFFFF;"></span></span></div>',
   });
 }
 
@@ -383,6 +383,156 @@ function MapViewportSync({
   return null;
 }
 
+interface RenderedLegPolyline {
+  key: string;
+  positions: [number, number][];
+  color: string;
+  dashArray?: string;
+  casingDashArray?: string;
+  weight: number;
+  opacity: number;
+  casingOpacity: number;
+}
+
+function slicePolylineByProgress(
+  coords: [number, number][],
+  progress: number,
+): [number, number][] {
+  if (progress >= 0.999 || coords.length < 2) return coords;
+  const clamped = Math.max(0.02, progress);
+
+  const cum: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < coords.length; i += 1) {
+    const d = Math.hypot(
+      coords[i][0] - coords[i - 1][0],
+      coords[i][1] - coords[i - 1][1],
+    );
+    total += d;
+    cum.push(total);
+  }
+  if (total <= 0) return coords;
+
+  const target = total * clamped;
+  const out: [number, number][] = [coords[0]];
+  for (let i = 1; i < coords.length; i += 1) {
+    if (cum[i] < target) {
+      out.push(coords[i]);
+    } else {
+      const segLen = cum[i] - cum[i - 1];
+      const frac = segLen > 0 ? (target - cum[i - 1]) / segLen : 0;
+      out.push([
+        coords[i - 1][0] + (coords[i][0] - coords[i - 1][0]) * frac,
+        coords[i - 1][1] + (coords[i][1] - coords[i - 1][1]) * frac,
+      ]);
+      break;
+    }
+  }
+  return out;
+}
+
+function AnimatedRoutePolylines({
+  legPolylines,
+}: {
+  legPolylines: RenderedLegPolyline[];
+}) {
+  const [drawProgress, setDrawProgress] = useState<number>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return 1;
+    }
+    return 0.06;
+  });
+
+  const hasPolylines = legPolylines.length > 0;
+  useEffect(() => {
+    if (!hasPolylines) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const DURATION_MS = 560;
+    let frameId = 0;
+    let startTime: number | null = null;
+
+    const step = (now: number) => {
+      if (startTime === null) startTime = now;
+      const t = Math.min(1, (now - startTime) / DURATION_MS);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDrawProgress(eased);
+      if (t < 1) {
+        frameId = window.requestAnimationFrame(step);
+      }
+    };
+
+    frameId = window.requestAnimationFrame(step);
+    return () => {
+      if (frameId) window.cancelAnimationFrame(frameId);
+    };
+  }, [hasPolylines]);
+
+  const totalLegs = legPolylines.length;
+  const animatedLegs = useMemo(() => {
+    if (drawProgress >= 0.999 || totalLegs === 0) return legPolylines;
+    return legPolylines
+      .map((item, idx) => {
+        const start = idx / totalLegs;
+        const end = (idx + 1) / totalLegs;
+        const legProgress = Math.max(
+          0,
+          Math.min(1, (drawProgress - start) / Math.max(0.001, end - start)),
+        );
+        if (legProgress <= 0) return null;
+        return {
+          ...item,
+          positions: slicePolylineByProgress(item.positions, legProgress),
+        };
+      })
+      .filter((x): x is RenderedLegPolyline => x !== null && x.positions.length >= 2);
+  }, [legPolylines, drawProgress, totalLegs]);
+
+  return (
+    <>
+      {/* White casing underneath each leg polyline */}
+      {animatedLegs.map((item) => (
+        <Polyline
+          key={`${item.key}-casing`}
+          positions={item.positions}
+          pathOptions={{
+            color: '#FFFFFF',
+            weight: item.weight + 4,
+            opacity: item.casingOpacity,
+            dashArray: item.casingDashArray,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }}
+        />
+      ))}
+
+      {/* Mode-colored route polylines */}
+      {animatedLegs.map((item) => (
+        <Polyline
+          key={item.key}
+          positions={item.positions}
+          pathOptions={{
+            color: item.color,
+            weight: item.weight,
+            opacity: item.opacity,
+            dashArray: item.dashArray,
+            lineCap: 'round',
+            lineJoin: 'round',
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
 export default function TransitMapInner({
   selectedOption,
   originStopId,
@@ -658,37 +808,10 @@ export default function TransitMapInner({
           recenterSignal={recenterSignal}
         />
 
-        {/* White casing underneath each leg polyline */}
-        {legPolylines.map((item) => (
-          <Polyline
-            key={`${item.key}-casing`}
-            positions={item.positions}
-            pathOptions={{
-              color: '#FFFFFF',
-              weight: item.weight + 4,
-              opacity: item.casingOpacity,
-              dashArray: item.casingDashArray,
-              lineCap: 'round',
-              lineJoin: 'round',
-            }}
-          />
-        ))}
-
-        {/* Mode-colored route polylines */}
-        {legPolylines.map((item) => (
-          <Polyline
-            key={item.key}
-            positions={item.positions}
-            pathOptions={{
-              color: item.color,
-              weight: item.weight,
-              opacity: item.opacity,
-              dashArray: item.dashArray,
-              lineCap: 'round',
-              lineJoin: 'round',
-            }}
-          />
-        ))}
+        <AnimatedRoutePolylines
+          key={selectedOption?.id ?? 'none'}
+          legPolylines={legPolylines}
+        />
 
         {/* Only stops/stations lying along the active journey (or requested Nearby view) */}
         {journeyNodes.map(({ stop, role, colorKey }) => {
